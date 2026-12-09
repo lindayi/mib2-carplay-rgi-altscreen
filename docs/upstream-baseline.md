@@ -126,9 +126,48 @@ the remaining replaced files for manual review.
 
 ### 2026-12-09 upstream assessment and M2 Pro startup
 
-Read-only comparison against local `dd4531c3` and the October runtime package
-`285d530e`. This section does **not** advance any source pin or claim that the
-listed fixes are installed.
+Initial comparison against local `dd4531c3` and the October runtime package
+`285d530e`. The owner then approved combining startup repairs with compatible
+guidance, media/contact and day/night ports. The candidate below is a separate
+source change, not a claim that the car or SD has been updated.
+
+#### Combined candidate
+
+The yuedizhibo baseline pin stays at Fix1. The selected Luka/Allemon ports are
+explicit additions, not a claim of wholesale parity with either moving main.
+
+| Port | Candidate implementation |
+| --- | --- |
+| Luka `e085d2da` | `ClusterStateController` leaves encoder rate untouched for `sysConst(541)==2`; the existing non-2/unknown rate path and sole context writer remain. |
+| Local late-start correction | Recovery and normal startup share two-frame evidence. Receiver/generation/cookie changes and inactive/dead producers invalidate the cached frame. No stale ready-file shortcut or phone disconnect is added. |
+| Luka native RGI through `ca5d158c` | Stage maneuver/lane events received before their route snapshot; retain source-bound staging, clear head-specific distance, and publish complete cached maneuver records. Keep local destination timezone, receipt timestamp, generation and serialized stop enqueue. The unused newer-framework RESYNC callback is not introduced. |
+| Luka `e253b98f` / `31984a76` | The shared `ManeuverPresentation` resolves only the current instruction for HUD and renderer. Full records clear omitted fields; unknown current instructions show Follow instead of leaving an old turn. Keep always-real/approach choice, footer, cards, text-only mode and current renderer protocol. |
+| Luka `61d87dfc` / `3567de1f` | UTF-8 scalar-safe phone text, emoji-cleaned cockpit labels and raw-name-aware ambiguous dial refusal. The exact-MU1316 constructors, receiver-gated action worker and bounded lists remain. Unsupported handle dialing is not added. |
+| Luka `1a3836a3` behavior | Clear owned now-playing output/cache when CarPlay leaves, without clearing a replacement source. Fence queued artwork by metadata/session generation while retaining stock-media cache replay for early or same-CRC artwork. |
+| Allemon `48eb0ebd` behavior | Advertise known cluster night mode and send UUID-addressed updates from the existing native stream worker. Coalesce changes, fence acknowledgements and bound retries; no global theme-toggle kick or new GEM preference store. |
+| Luka `98610818` | Add `Instrument Cluster` / `showsInstruments` panel properties without changing canvas, safe areas or placement. |
+
+Luka's `dad5521f` artwork label fix depends on its newer native track-claim/URL
+pipeline. Our native decoder does not store those labels. That pipeline is not
+replaced: keep the current PNG CRC, generation-fenced publication, receipt replay
+and passive-card old-art withdrawal. The stock media tab retains its existing
+cached-art behavior; it cannot bind artwork to a phone track ID that this transport
+does not supply. The compatible departure clear is addressed at the existing Java
+presentation boundary. Likewise, existing
+NavigationJobs restoration, absent-junction handling and local-time recents are
+retained rather than duplicated.
+
+Vehicle checks must include direct navigation-app switches and day/night changes
+after leaving and returning to main-screen CarPlay. Maneuver/lane packets do not
+identify their provider; records published with the current route are not carried
+into another provider's route. Interleaved app-switch packet order remains
+unverified. Night caching requires a registered, non-closing receiver, and sends
+retain the existing main-video readiness fence. Stock call timing before
+registration or during Main110 retirement also remains unverified.
+
+Native wireless, audio processing, cursor/console controls, geometry/GEM variants,
+branding and other-hardware ports remain out of this candidate. No runtime
+preference schema, installer variant or firmware-file transform is added.
 
 | Upstream | Fetched head | Delta from our reference |
 | --- | --- | --- |
@@ -174,9 +213,9 @@ Open proposals were also checked:
   [offline-build mount fix](https://github.com/luka-dev/mib2q-carplay-rgi/pull/156)
   targets a native-wireless builder we do not use.
 
-This is a prioritized source/issue assessment, not an audit of every changed line.
-The safe first batch is startup correctness. Keep the larger feature migrations
-separate so a parked comparison can identify what changed.
+This is a selected source/issue assessment, not an audit of every upstream line.
+The owner approved one candidate for the compatible batch above. Keep its change
+map and distinguish host results from the next parked vehicle comparison.
 
 ### 2026-10-27 compatible Luka ports
 

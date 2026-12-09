@@ -157,8 +157,7 @@ public class GatedPhoneService implements CombiBAPServicePhone {
         session = owner;
         connection = receiver;
         calls = new CallStateChangedEvent[0];
-        recents = new CombiBAPCallStackEntry[0];
-        favorites = new CombiBAPFavoriteNumberEntry[0];
+        clearLists();
         signalPct = regState = missedCalls = missedNumbers = 0;
         batteryPct = -1; carrier = ""; muted = false;
         missedResetTs = newestRecentTs = 0;
@@ -190,6 +189,14 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     static boolean onVcAction(int action, String number) {
         GatedPhoneService g = instance;
         return g != null && g.handle(action, number);
+    }
+
+    static boolean onVcDial(int action, String number, String name) {
+        GatedPhoneService g = instance;
+        if (g == null) return false;
+        synchronized (g) {
+            return g.handle(action, g.resolveDialNumber(number, name));
+        }
     }
 
     public static boolean dropStockPhoneKey(int id) {
@@ -411,10 +418,25 @@ public class GatedPhoneService implements CombiBAPServicePhone {
 
     /* ---------------- CarPlay lists ---------------- */
 
+    /* Name-only dial candidates, checked against the original RemoteIDs, and the
+     * names as the phone sent them: two rows that only look alike after cleaning
+     * may be different contacts. */
+    private String[] recentDialNumbers = new String[0], favoriteDialNumbers = new String[0];
+    private String[] recentRawNames = new String[0], favoriteRawNames = new String[0];
+
+    private void clearLists() {
+        recents = new CombiBAPCallStackEntry[0];
+        favorites = new CombiBAPFavoriteNumberEntry[0];
+        recentDialNumbers = favoriteDialNumbers = new String[0];
+        recentRawNames = favoriteRawNames = new String[0];
+    }
+
     synchronized void setLists(CarplayBus.Data d) {
         int rn = d.num("r.n", -1), fn = d.num("f.n", -1);
         if (rn < 0 || rn > 20 || fn < 0 || fn > 20) return;
         CombiBAPCallStackEntry[] r = new CombiBAPCallStackEntry[rn];
+        String[] rDial = new String[rn], fDial = new String[fn];
+        String[] rRaw = new String[rn], fRaw = new String[fn];
         /* Missed calls at the top of the list (newest first), stopping at the first
          * answered or dialed call or at the last VC reset: the unreturned ones. */
         int mCalls = 0, mNumbers = 0;
@@ -436,17 +458,31 @@ public class GatedPhoneService implements CombiBAPServicePhone {
             /* iAP2 recents and favorites: param 1 = RemoteID (number), 2 = DisplayName,
              * which is the formatted number when there is no contact (accessoryd
              * CoreAccessories_18; car capture). */
-            String num = bounded(d.str("r." + i + ".a", "")), name = bounded(d.str("r." + i + ".b", ""));
+            String rawNum = d.str("r." + i + ".a", "");
+            rRaw[i] = d.str("r." + i + ".b", "");
+            String name = bounded(CockpitContactName.clean(rRaw[i]));
+            String cleanNum = sanitizeDialNumber(rawNum);
+            rDial[i] = dialNumberForNameMatch(rawNum, cleanNum);
+            String num = cleanNum.length() > 0 && cleanNum.length() <= 64 ? cleanNum : bounded(rawNum);
             r[i] = recent(i, isNumber(name) ? "" : name, num,
                           callMode(d.num("r." + i + ".type", -1)), d.num64("r." + i + ".ts", 0));
         }
         CombiBAPFavoriteNumberEntry[] f = new CombiBAPFavoriteNumberEntry[fn];
         for (int i = 0; i < fn; i++) {
-            String num = bounded(d.str("f." + i + ".a", "")), name = bounded(d.str("f." + i + ".b", ""));
+            String rawNum = d.str("f." + i + ".a", "");
+            fRaw[i] = d.str("f." + i + ".b", "");
+            String name = bounded(CockpitContactName.clean(fRaw[i]));
+            String cleanNum = sanitizeDialNumber(rawNum);
+            fDial[i] = dialNumberForNameMatch(rawNum, cleanNum);
+            String num = cleanNum.length() > 0 && cleanNum.length() <= 64 ? cleanNum : bounded(rawNum);
             f[i] = new CombiBAPFavoriteNumberEntry(i, isNumber(name) ? "" : name, num);
         }
         recents = r;
         favorites = f;
+        recentDialNumbers = rDial;
+        favoriteDialNumbers = fDial;
+        recentRawNames = rRaw;
+        favoriteRawNames = fRaw;
         if (rn != loggedRecents || fn != loggedFavorites) {
             loggedRecents = rn; loggedFavorites = fn;
             Log.w(TAG, "TELEPHONY_LISTS recents=" + rn + " favorites=" + fn + " missed=" + missedNumbers);
@@ -511,19 +547,101 @@ public class GatedPhoneService implements CombiBAPServicePhone {
 
     private static boolean isNumber(String s) {
         if (s == null || s.length() == 0) return false;
-        for (int i = 0; i < s.length(); i++)
-            if ("0123456789+*#-() ".indexOf(s.charAt(i)) < 0) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if ("0123456789+*#-(). /\u00a0\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069".indexOf(ch) < 0)
+                return false;
+        }
         return true;
     }
 
+    /**
+     * Strips formatting characters (spaces, NBSP, parens, hyphens, dots, Unicode
+     * directional marks) from iOS Contacts phone strings so requestUI2("tel:...")
+     * passes a valid RFC 3966 / NSURL tel: URI to dio_manager and iOS.
+     * A handle (a FaceTime address, anything with a letter or '@') is not a
+     * number, whatever digits it contains: the result is then empty.
+     */
+    public static String sanitizeDialNumber(String s) {
+        if (s != null && s.regionMatches(true, 0, "tel:", 0, 4)) s = s.substring(4);
+        if (s == null || s.length() == 0 || isHandle(s)) return "";
+        StringBuffer sb = new StringBuffer(s.length());
+        boolean hasDigit = false;
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch >= '0' && ch <= '9') {
+                sb.append(ch);
+                hasDigit = true;
+            } else if (ch == '+' && sb.length() == 0) {
+                sb.append(ch);
+            } else if (ch == '*' || ch == '#' || ch == ',' || ch == ';') {
+                sb.append(ch);
+            }
+        }
+        return hasDigit ? sb.toString() : "";
+    }
+
+    private static boolean isHandle(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            if (ch == '@' || Character.isLetter(ch)) return true;
+        }
+        return false;
+    }
+
+    /* For a match by name a RemoteID counts only when it is written as a plain
+     * number (digits, the usual separators, spaces and direction marks). */
+    private static String dialNumberForNameMatch(String rawNum, String cleanNum) {
+        return isNumber(rawNum) ? cleanNum : "";
+    }
+
+    private String resolveDialNumber(String number, String name) {
+        String clean = sanitizeDialNumber(number);
+        if (clean.length() > 0) return clean;
+        if (number != null && number.trim().length() > 0) return "";
+        if (name != null && name.length() > 0) {
+            /* Rows of one contact (same name from the phone): the first row
+             * with a number, favourites first; rows without one are skipped.
+             * Rows whose names differed before cleaning may be different
+             * contacts: then dial only if every one gives the same number. */
+            String first = "", rawName = null;
+            boolean sameContact = true, sameNumber = true, found = false;
+            for (int pass = 0; pass < 2; pass++) {
+                int n = pass == 0 ? favorites.length : recents.length;
+                for (int i = 0; i < n; i++) {
+                    String label = pass == 0
+                        ? (favorites[i] != null ? favorites[i].getName() : null)
+                        : (recents[i] != null ? recents[i].getPbName() : null);
+                    if (!name.equals(label)) continue;
+                    String raw = pass == 0 ? favoriteRawNames[i] : recentRawNames[i];
+                    String dial = pass == 0 ? favoriteDialNumbers[i] : recentDialNumbers[i];
+                    if (rawName == null) rawName = raw;
+                    else if (!rawName.equals(raw)) sameContact = false;
+                    found = true;
+                    if (dial.length() == 0) sameNumber = false;
+                    else if (first.length() == 0) first = dial;
+                    else if (!first.equals(dial)) sameNumber = false;
+                }
+            }
+            if (found) {
+                if (first.length() > 0 && (sameContact || sameNumber)) return first;
+                return "";
+            }
+            String fromName = sanitizeDialNumber(name);
+            if (fromName.length() > 0) return fromName;
+        }
+        return "";
+    }
+
     private static boolean isDialable(String s) {
-        return s != null && s.length() <= 64 && isNumber(s);
+        return s != null && s.length() <= 64 && isNumber(s) && sanitizeDialNumber(s).length() > 0;
     }
 
     private static String bounded(String s) {
         if (s == null) return "";
         int end = Math.min(64, s.length());
         for (int i = 0; i < end; i++) if (s.charAt(i) < 32) { end = i; break; }
+        if (end > 0 && s.charAt(end - 1) >= '\uD800' && s.charAt(end - 1) <= '\uDBFF') --end;
         return s.substring(0, end);
     }
 
@@ -675,7 +793,10 @@ public class GatedPhoneService implements CombiBAPServicePhone {
     /* Stock shows an empty name when it equals the number (TelBAPCall.getDisplayName). */
     private static String name(CallStateChangedEvent c) {
         String n = str(c.getCallerName());
-        return n.equals(str(c.getPhoneNumber())) ? "" : n;
+        String label = bounded(CockpitContactName.clean(n));
+        /* Without a contact iOS sends the formatted number as the name. */
+        return n.equals(str(c.getPhoneNumber())) || label.equals(str(c.getPhoneNumber())) || isNumber(label)
+            ? "" : label;
     }
 
     private static String str(String s) { return s != null ? s : ""; }

@@ -28,6 +28,7 @@
 #include "p1404_control_fence.h"
 #include "private111_direct_tap.h"
 #include "p1404_stream_recovery.h"
+#include "p1404_night.h"
 #include "local_ui_contract.h"
 
 #include <stddef.h>
@@ -102,6 +103,7 @@ enum native_route_action {
 };
 
 struct native_slot {
+    struct alt_night_queue night;
     struct alt111_stream_recovery recovery;
     /* Java has owned Context80 for this stream at least once. Before that the
      * display may still be waiting for fresh frames, so recovery also probes
@@ -1343,6 +1345,8 @@ static void *native_monitor_worker(void *arg) {
     int wheel_generation_current;
     uint32_t view_area_command_seq = 0;
     uint32_t view_area_send_seq = 0;
+    uint32_t night_seq;
+    int night_mode;
     uint32_t accepted_ui_revision = 0;
     int new_ui_ack;
     int zoom_target_steps = 0;
@@ -1450,6 +1454,8 @@ static void *native_monitor_worker(void *arg) {
         event_kind = 0;
         view_area_send_index = -1;
         view_area_send_seq = 0;
+        night_seq = 0;
+        night_mode = alt_cluster_night_mode();
         zoom_gate = 0;
         accepted_ui_revision = alt_ui_accepted_revision(receiver);
         new_ui_ack = 0;
@@ -1584,6 +1590,9 @@ static void *native_monitor_worker(void *arg) {
                 view_area_send_index = slot->view_area_target;
                 view_area_send_seq = view_area_command_seq;
                 event_kind = ALT111_EVENT_UPDATE_VIEW_AREA;
+            } else if (route_ready) {
+                night_seq = alt_night_poll(&slot->night, now, night_mode);
+                if (night_seq) event_kind = ALT111_EVENT_NIGHT_MODE;
             }
         }
         native_unlock();
@@ -1608,7 +1617,12 @@ static void *native_monitor_worker(void *arg) {
             native_committed_stream_current(receiver, stream, state_generation);
         zoom_gate = !ALTSCREEN_JAVA_OWNS_ZOOM && route_ready && cluster_owned && wheel_generation_current;
 
-        if (event_kind == ALT111_EVENT_UPDATE_VIEW_AREA) {
+        if (event_kind == ALT111_EVENT_NIGHT_MODE) {
+            send_rc = alt_send_cluster_night(receiver, stream, generation, night_seq, night_mode);
+            if (send_rc != 0)
+                p1404_cockpit_native_event_result(receiver, stream, generation,
+                    event_kind, night_seq, night_mode, send_rc, 0);
+        } else if (event_kind == ALT111_EVENT_UPDATE_VIEW_AREA) {
             native_view_area_capture_frame_baseline(
                 receiver, stream, generation, view_area_send_seq);
             send_rc = alt_send_cluster_view_area(
@@ -2086,7 +2100,9 @@ void p1404_cockpit_native_event_result(void *receiver, void *stream,
     native_lock();
     slot = find_stream_locked(receiver, stream);
     if (slot && slot->generation == generation) {
-        if (event_kind == ALT111_EVENT_FORCE_KEYFRAME &&
+        if (event_kind == ALT111_EVENT_NIGHT_MODE) {
+            applied = alt_night_result(&slot->night, request_seq, card_mode, accepted);
+        } else if (event_kind == ALT111_EVENT_FORCE_KEYFRAME &&
                    slot->keyframe_event_state == 1) {
             if (accepted) slot->keyframe_remote_failures = 0;
             else if (response_received) ++slot->keyframe_remote_failures;

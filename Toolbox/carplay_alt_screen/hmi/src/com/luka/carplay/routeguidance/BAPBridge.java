@@ -361,6 +361,18 @@ public class BAPBridge {
         }
     }
 
+    private synchronized void replayBlinkDistance(int meters) throws Exception {
+        int phase;
+        synchronized (distanceToManeuverLock) {
+            phase = hasLastDistM && lastBarOn &&
+                (lastProgressState == RendererServer.PROGRESS_BLINK_HIGH ||
+                 lastProgressState == RendererServer.PROGRESS_BLINK_LOW)
+                ? lastProgressState : RendererServer.PROGRESS_BLINK_HIGH;
+        }
+        sendDistanceToManeuverRaw(meters, true,
+            phase == RendererServer.PROGRESS_BLINK_HIGH ? 100 : 0, phase);
+    }
+
     /** Replay the same HUD phase atomically; a blink tick cannot overtake the cache read. */
     private synchronized void replayDistanceToManeuver() throws Exception {
         boolean haveCached;
@@ -949,20 +961,19 @@ public class BAPBridge {
         }
 
         try {
-            /*
-             * Explicit clear: count dropped to 0.  But only treat it as a real clear
-             * if the route itself is inactive (routeState < 1).
-             */
+            /* A valid current list wins over an optional zero count. */
             boolean explicitClear = ((dirty & RouteGuidance.State.DIRTY_MANEUVER_COUNT) != 0)
                 && (s.maneuverCount == 0)
                 && (s.routeState <= 0);
-            int distM = s.distManeuverM;
             int[] idxs = getManeuverIndexList(s);
             boolean hasManeuverList = (idxs != null && idxs.length > 0);
             boolean hasAnyManeuver = hasManeuverList || (s.maneuverCount > 0);
-            boolean shouldClearManeuver = (s.maneuverCount == 0) && (s.routeState <= 0);
+            boolean shouldClearManeuver = !hasManeuverList && (s.maneuverCount == 0) && (s.routeState <= 0);
+            explicitClear = explicitClear && !hasManeuverList;
+            ManeuverPresentation maneuver = ManeuverPresentation.resolve(s, !shouldClearManeuver && !explicitClear);
+            int distM = maneuver.hasManeuver() ? s.distManeuverM : -1;
 
-            int firstIdx = primaryManeuverIndex(s);
+            int firstIdx = maneuver.slot;
             int type0 = (firstIdx >= 0 && s.mType != null && firstIdx < s.mType.length) ? s.mType[firstIdx] : -1;
             boolean showManeuver = ManeuverMapper.isValidType(type0);
 
@@ -988,10 +999,6 @@ public class BAPBridge {
                 .get(com.luka.carplay.settings.Setting.ARROW_POLICY)==0;
             if(!alwaysReal)prepareThreshold=ManeuverDistancePolicy.threshold(rawStepM,isHighway);
             int bargraphDenominatorM = getBargraphDenominatorM(s, firstIdx, prepareThreshold);
-            updateActionBlinkContext(
-                hasManeuverList && showManeuver && (bargraphDenominatorM > 0) && !shouldClearManeuver && !explicitClear,
-                distM, bargraphDenominatorM);
-
             /*
              * Approach zone detection.
              *
@@ -1010,10 +1017,14 @@ public class BAPBridge {
                 || s.routeGeneration != lastFirstRouteGeneration;
             if (primaryChanged) {
                 inApproachZone = false;
+                resetActionBlinkState();
                 lastFirstManeuverIdx = firstIdx;
                 lastFirstManeuverVer = currentFirstVer;
                 lastFirstRouteGeneration = s.routeGeneration;
             }
+            updateActionBlinkContext(
+                hasManeuverList && showManeuver && (bargraphDenominatorM > 0) && !shouldClearManeuver && !explicitClear,
+                distM, bargraphDenominatorM);
             boolean hasUsableDistance = (distM > 0);
             /* Treat arrival types as approach state even with distM==0 so their
              * maneuver-state transition remains Prepare rather than Follow. */
@@ -1062,33 +1073,10 @@ public class BAPBridge {
             if ((dirty & (RouteGuidance.State.DIRTY_MANEUVER_ICON |
                           RouteGuidance.State.DIRTY_MANEUVER_LIST |
                           RouteGuidance.State.DIRTY_MANEUVER_COUNT)) != 0) {
-                if (explicitClear) {
-                    sendNoSymbol();
-                    descriptorSent = true;
-                } else if (hasManeuverList) {
-                    if (showManeuver) {
-                        if(showRealManeuver)sendManeuvers(s);
-                        else sendFollowStreet();
-                        descriptorSent = true;
-                    } else if (shouldClearManeuver) {
-                        sendNoSymbol();
-                        descriptorSent = true;
-                    } else if (hasAnyManeuver) {
-                    }
-                } else if (shouldClearManeuver) {
-                    sendNoSymbol();
-                    descriptorSent = true;
-                } else if (hasAnyManeuver) {
-                }
-            }
-
-            /*
-             * 2. ExitView (FctID 49) - must change on every descriptor send so
-             *    AppConnectorNavi's sendStatusIfChanged actually sends it,
-             *    completing the FSG sync(1) window for {23,18,49}.
-             */
-            if (descriptorSent) {
-                sendExitView();
+                if (maneuver == ManeuverPresentation.NONE) sendNoSymbol();
+                else if (maneuver.hasManeuver() && !showRealManeuver) sendFollowStreet();
+                else sendManeuvers(s, maneuver);
+                descriptorSent = true;
             }
 
             /*
@@ -1103,6 +1091,8 @@ public class BAPBridge {
                 boolean transientNoDistance = (distM <= 0)
                     && !shouldClearManeuver
                     && !explicitClear
+                    && !primaryChanged
+                    && maneuver.hasManeuver()
                     && hasManeuverList
                     && hasAnyManeuver;
                 if (transientNoDistance) {
@@ -1120,8 +1110,7 @@ public class BAPBridge {
                         if (bargraph < 0) bargraph = 0;
                         if (bargraph > 100) bargraph = 100;
                         if (bargraph < BARGRAPH_BLINK_PERCENT) {
-                            /* Blink zone: the 600 ms worker sends FctID 18 and
-                             * maneuver_render together from one state snapshot. */
+                            if (descriptorSent) replayBlinkDistance(distM);
                         } else {
                             sendDistanceToManeuverRaw(distM, bargraphOn, bargraph);
                         }
@@ -1136,6 +1125,8 @@ public class BAPBridge {
                         sendDistanceToManeuverRaw(distM, bargraphOn, bargraph);
                     }
                 }
+                /* Complete FSG sync only after descriptor and current distance. */
+                if (descriptorSent) sendExitView();
             }
 
             /* 4. All route text lives in CurrentPositionInfo (FctID 19).
@@ -1152,25 +1143,10 @@ public class BAPBridge {
                           RouteGuidance.State.DIRTY_MANEUVER_LIST |
                           RouteGuidance.State.DIRTY_MANEUVER_COUNT |
                           RouteGuidance.State.DIRTY_DIST_MAN)) != 0) {
-                if (explicitClear) {
-                    appConnectorNavi.updateManeuverState(0);
-                } else if (shouldClearManeuver || (hasManeuverList && showManeuver)) {
-                    int bapState;
-                    if (showManeuver) {
-                        if(!showRealManeuver)bapState=1;
-                        else if (hasUsableDistance && bargraphDenominatorM > 0 && distM <= bargraphDenominatorM) {
-                            bapState = 4;   /* Action */
-                        } else {
-                            bapState = 2;   /* Prepare */
-                        }
-                    } else {
-                        bapState = 0;
-                    }
-                    appConnectorNavi.updateManeuverState(bapState);
-                } else if (hasManeuverList && hasAnyManeuver) {
-                    appConnectorNavi.updateManeuverState(1);
-                } else if (hasAnyManeuver && !hasManeuverList) {
-                }
+                int bapState = maneuver == ManeuverPresentation.NONE ? 0 : 1;
+                if (maneuver.hasManeuver() && showRealManeuver)
+                    bapState = hasUsableDistance && bargraphDenominatorM > 0 && distM <= bargraphDenominatorM ? 4 : 2;
+                appConnectorNavi.updateManeuverState(bapState);
             }
 
             /*
@@ -1246,13 +1222,13 @@ public class BAPBridge {
                 /* Check if rendered maneuver actually changed */
                 boolean iconChanged = false;
                 if ((dirty & crIconMask) != 0) {
-                    if (showManeuver && hasManeuverList && !explicitClear && !shouldClearManeuver) {
-                        iconChanged = updateRendererIfChanged(s, bargraphDenominatorM);
+                    if (maneuver != ManeuverPresentation.NONE) {
+                        iconChanged = updateRendererIfChanged(s, bargraphDenominatorM, maneuver);
                     }
                 }
                 /* Maneuver packets carry initial progress. Replays and distance
                  * deltas reuse the exact last HUD phase after identity is accepted. */
-                if (!iconChanged && (approachChanged || (dirty &
+                if (maneuver.hasManeuver() && !iconChanged && (approachChanged || (dirty &
                         (crIconMask | RouteGuidance.State.DIRTY_DIST_MAN)) != 0)) {
                     updateRendererProgress(s, bargraphDenominatorM);
                 }
@@ -1676,24 +1652,18 @@ public class BAPBridge {
         appConnectorNavi.updateManeuverDescriptor(arr);
     }
 
-    /**
-     * Send only maneuverOrder[0]. Wait if that slot is not yet valid; never skip ahead.
-     * BAP supports three slots, but look-ahead would combine two instructions.
-     * AppConnectorNavi resets absent Maneuver_2/Maneuver_3 slots to NO_SYMBOL.
-     */
+    /** A missing current instruction clears the old turn; never borrow look-ahead. */
     private void sendManeuvers(RouteGuidance.State s) throws Exception {
-        int[] idxs = getManeuverIndexList(s);
-        if (idxs == null || idxs.length == 0) {
-            if (s.maneuverCount == 0) sendNoSymbol();
-            return;
-        }
+        sendManeuvers(s, ManeuverPresentation.resolve(s, s.routeState > 0 || s.maneuverCount > 0
+            || (s.maneuverOrder != null && s.maneuverOrder.length > 0)));
+    }
 
-        int idx = primaryManeuverIndex(s);
-        if (idx < 0) return; // wait for the current slot; never borrow the next turn's distance
-        int[] mapped = mapManeuver(s, idx);
-        int z = s.mZLevel != null && idx < s.mZLevel.length ? s.mZLevel[idx] : 0;
+    private void sendManeuvers(RouteGuidance.State s, ManeuverPresentation maneuver) throws Exception {
+        int idx = maneuver.slot;
+        int z = idx >= 0 ? s.mZLevel[idx] : 0;
         CombiBAPNaviManeuverDescriptor[] arr = new CombiBAPNaviManeuverDescriptor[] {
-            createDescriptor(mapped[0], mapped[1], z, maneuverSideStreets(s, idx, mapped[0]))
+            createDescriptor(maneuver.main, maneuver.direction, z,
+                idx >= 0 ? maneuverSideStreets(s, idx, maneuver.main) : new byte[0])
         };
 
         appConnectorNavi.updateManeuverDescriptor(arr);
@@ -2160,21 +2130,31 @@ public class BAPBridge {
 
     /** Send only changed maneuver geometry; viewport changes use their own command. */
     private synchronized boolean updateRendererIfChanged(RouteGuidance.State s, int bargraphDenominatorM) {
+        return updateRendererIfChanged(s, bargraphDenominatorM,
+            ManeuverPresentation.resolve(s, s.routeState > 0 || s.maneuverCount > 0
+                || (s.maneuverOrder != null && s.maneuverOrder.length > 0)));
+    }
+
+    private synchronized boolean updateRendererIfChanged(RouteGuidance.State s, int bargraphDenominatorM,
+                                                         ManeuverPresentation maneuver) {
         if (rendererClient == null || !customRendererStarted) return false;
 
         try {
-            int firstIdx = primaryManeuverIndex(s);
-            if (firstIdx < 0) return false;
-            int[] bap = mapManeuver(s, firstIdx);
-            RendererMapper.Mapping mapped = ManeuverDistancePolicy.map(showRealManeuver,bap,
-                s.mDrivingSide[firstIdx], s.mType[firstIdx], s.mTurnAngle[firstIdx],
-                anglePresent(s, firstIdx), s.mJunctionAngles[firstIdx]);
+            if (maneuver == ManeuverPresentation.NONE) return false;
+            int firstIdx = maneuver.slot;
+            int[] bap = new int[]{maneuver.main, maneuver.direction};
+            RendererMapper.Mapping mapped = ManeuverDistancePolicy.map(!maneuver.hasManeuver() || showRealManeuver,bap,
+                firstIdx >= 0 ? s.mDrivingSide[firstIdx] : 0,
+                firstIdx >= 0 ? s.mType[firstIdx] : ManeuverMapper.MT_FOLLOW_ROAD,
+                firstIdx >= 0 ? s.mTurnAngle[firstIdx] : 0,
+                firstIdx >= 0 && anglePresent(s, firstIdx),
+                firstIdx >= 0 ? s.mJunctionAngles[firstIdx] : null);
             int icon = mapped.icon;
             int direction = mapped.direction;
             int exitAngle = mapped.exitAngle;
             int drivingSide = mapped.drivingSide;
             int[] junctionAngles = mapped.junctionAngles;
-            int ver = s.mVer[firstIdx];
+            int ver = firstIdx >= 0 ? s.mVer[firstIdx] : -1;
             boolean sameGeometry = icon == lastCrIcon && direction == lastCrDirection
                 && exitAngle == lastCrExitAngle && drivingSide == lastCrDrivingSide
                 && mapped.snapToRoad == lastCrSnapToRoad
@@ -2190,7 +2170,7 @@ public class BAPBridge {
              * In the blink zone preserve the last phase already emitted to HUD. */
             int remainingLevel = 0;
             int progressMode = 0;
-            int distM = s.distManeuverM;
+            int distM = maneuver.hasManeuver() ? s.distManeuverM : -1;
             if (bargraphDenominatorM > 0 && distM > 0 && distM <= bargraphDenominatorM) {
                 int pct = (distM * 100) / bargraphDenominatorM;
                 if (pct < 0) pct = 0;

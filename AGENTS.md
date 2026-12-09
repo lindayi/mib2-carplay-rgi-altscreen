@@ -379,8 +379,24 @@ Earlier JSON reports are historical, not necessarily the current build.
   defect, not proof of the M2 Pro's failed-boot packet pattern.
 - Upstream native-wireless HMI gates and independent OMX-loader fixes are not
   drop-in external-adapter fixes. Keep one context owner and never silently reset
-  USB/disconnect CarPlay. Investigation only: runtime/pins/SD remain unchanged.
+  USB/disconnect CarPlay. The initial investigation left runtime/pins/SD unchanged;
+  the subsequently approved source candidate is tracked separately below.
   See `docs/input/m2-pro-startup.md` and the December upstream assessment.
+- The owner approved one candidate combining startup repairs with compatible
+  guidance, media/contact and day/night fixes, not native wireless, audio/input
+  overhaul or geometry changes. Preserve the existing owners and settings schema.
+  Complete native maneuver records use `mN_full` to clear absent fields without
+  changing slot identity; their Java consumer must be shipped together.
+  Missing current instructions clear to Follow on both outputs, never a later turn.
+  Contact display labels cannot authorize ambiguous name-only dialing. Native
+  night updates target the cluster UUID on the existing stream worker, with
+  per-stream tickets and bounded retries; never globally toggle the main display.
+  Cache a mode for the newest registered receiver before main-video readiness,
+  but retain the existing command/readiness fences. Published route slots are
+  bound to their provider; a late first provider name only enriches unknown state.
+  Preserve stock media's early/same-CRC art replay; passive cards still await a
+  fresh receipt after track replacement. Blink replays use the displayed explicit
+  phase, not the next tick's flag or ordinary fill mode.
 
 ### Centered-panel and four-mascot trial: 2026-09-29
 

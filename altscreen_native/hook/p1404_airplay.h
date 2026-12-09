@@ -22,6 +22,9 @@ void p1404_airplay_load_flags(void);
  * over bus 0x0119 (RGI library -> dlsym). Until then showUI/forceKeyFrame and
  * the display start wait; capabilities and Main110 are not delayed. */
 int alt_oem_map_startup_ready(void);
+int alt_cluster_night_mode(void);
+int alt_send_cluster_night(void *receiver, void *stream, uint32_t generation,
+                           uint32_t seq, int mode);
 void altscreen_oem_map_ready(int ready);
 /* Phone maneuver card (INSTALL WITH CARD): 0 = map only, 1/2/3 = card
  * left/top/right. Only the FULL view of a known B9/Q7 layout shows the card. */

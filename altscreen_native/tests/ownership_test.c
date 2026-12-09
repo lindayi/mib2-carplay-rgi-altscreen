@@ -60,6 +60,7 @@ static void append(cf_obj p, const void *v) {
     struct object *o=p, *value=(void *)v;
     assert(o->count<48); o->values[o->count++]=value; ++value->refs;
 }
+static unsigned count(cf_obj p) { return ((struct object *)p)->count; }
 static struct altscreen_display display;
 const struct altscreen_display *altscreen_cluster_display(void) { return &display; }
 int p1404_cockpit_native_refresh_geometry(void) { return 1; }
@@ -155,7 +156,7 @@ int main(void) {
     const char *top="maps:/car/instrumentcluster?maneuverLayout=topaligned&showSpeedLimit=user";
     const char *right="maps:/car/instrumentcluster?maneuverLayout=trailing&showSpeedLimit=no";
     cf_dict_create_mutable=dictionary;cf_array_create_mutable=array;
-    cf_str_new=string;cf_num_new=number;cf_dict_set=set;cf_array_append=append;cf_release=release;
+    cf_str_new=string;cf_num_new=number;cf_dict_set=set;cf_array_append=append;cf_release=release;cf_array_count=count;
     display.uuid="cluster";display.width_pixels=1440;display.height_pixels=542;display.stream_type=111;
     unsetenv("ALTSCREEN_PHONE_PROFILE"); assert(alt_build_cluster_display()==NULL);
     setenv("ALTSCREEN_PHONE_PROFILE","invalid",1);assert(alt_build_cluster_display()==NULL);
@@ -169,6 +170,9 @@ int main(void) {
         setenv("ALTSCREEN_PHONE_PROFILE",i ? "card":"map",1);
         hmi(epoch,"SMALL");
         info=alt_build_cluster_display();assert(info);
+        assert(get(info,"properties")->count==2);
+        assert(!strcmp(get(info,"properties")->values[0]->text,"Instrument Cluster"));
+        assert(!strcmp(get(info,"properties")->values[1]->text,"showsInstruments"));
         assert(get(info,"initialViewArea")->number==1);
         areas=get(info,"viewAreas");assert(areas->count==2);
         safe=get(areas->values[0],"safeArea");

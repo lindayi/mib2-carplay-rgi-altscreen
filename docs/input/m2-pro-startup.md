@@ -136,17 +136,22 @@ stop first.
   reports Carlinkit corruption/keyframe behavior on a different Q5 firmware and
   decoder. It is relevant comparison evidence, not an M2 Pro diagnosis.
 
-## Validation and capture
+## Combined source correction and capture
 
-The investigation was against local `dd4531c3`; the runtime is still the October
-candidate. No startup correction or upstream runtime merge is included here.
-The production-main probe and exact-stock inspection passed as described above.
+The investigation was against local `dd4531c3`. The owner subsequently approved
+one candidate with the startup repairs and compatible upstream changes.
+The source now applies the conditional encoder-rate guard and carries validated
+same-session frame evidence across startup. Single frames, producer/session
+replacement and retired sources must not open the display gate.
+The installed/prepared package remains the October candidate until a separate
+deployment. The production-main probe and exact-stock inspection established the
+pre-fix behavior described above.
 Local evidence is retained in `build/upstream-study-20261209` and private build
 logs named `upstream-study-20261209-startup-probe.log` and
 `upstream-study-20261209-stock-rate-caller.log`.
 
-The next implementation should be a narrow startup candidate, separate from
-geometry, audio, native-wireless and new UI features. Compare these parked cases:
+The combined candidate excludes geometry, audio, native-wireless and new input
+features. Compare these parked cases:
 
 1. Cold boot with the M2 Pro already connected.
 2. The same setup, but connect only after the native map is ready.

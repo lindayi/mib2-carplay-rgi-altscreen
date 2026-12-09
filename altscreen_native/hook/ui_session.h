@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 uint32_t alt_ui_session_epoch(void *receiver);
+int alt_ui_session_is_latest(void *receiver, uint32_t epoch);
 int altscreen_queue_ui(const char *url, uint32_t epoch);
 uint32_t alt_ui_accepted_revision(void *receiver);
 int alt_ui_stop(void *receiver);

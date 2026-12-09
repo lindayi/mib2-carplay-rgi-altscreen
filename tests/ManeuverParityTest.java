@@ -92,7 +92,7 @@ public final class ManeuverParityTest {
         check(b[7]==18 && angle(b,42)==0,"reserve final wire slot for continuing highway");
         for(int i=0;i<17;i++)check(angle(b,8+2*i)==2*crowded[i],"keep original branch order");
         b=packet(a,1,-90,-1,0);check(b[2]==2,"absent junction retains a typed turn");
-        b=packet(a,1,-90,2,0);check(b[2]==0 && b[7]==0,"unsupported explicit junction remains NO_INFO");
+        b=packet(a,1,-90,2,0);check(b[2]==1 && b[7]==0,"unsupported explicit junction clears stale turn to FOLLOW");
         b=packet(a,28,-67,-1,0);check(b[2]==6,"absent junction retains roundabout exit");
         a.reset();RouteGuidance.State countless=a.state(1,-90,-1,0,0,new int[0]);
         countless.maneuverCount=0;
@@ -147,7 +147,9 @@ public final class ManeuverParityTest {
         for(int bad:new int[]{-1,999}) {
             a.reset();s.maneuverOrder=new int[]{bad,1};s.maneuverCount=2;
             a.sendBap.invoke(a.bridge,s);
-            check(a.capture.last==null && !send(a,s),"invalid primary index must not skip to next");
+            check(a.capture.last!=null && a.sender.input[0].mainElement==ManeuverMapper.FOLLOW_STREET
+                && send(a,s) && a.pendingPacket()[2]==RendererMapper.ICON_APPROACH,
+                "invalid primary must clear to FOLLOW, not skip to the next turn");
         }
         a.reset();s=a.state(10,0,0,0,0,null);
         check(send(a,s),"arrived initial");s.mVer[0]++;

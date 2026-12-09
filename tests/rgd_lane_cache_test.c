@@ -12,7 +12,7 @@ static int checking_order,attempted,order[2],order_count;
 static pthread_mutex_t order_lock=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t order_condition=PTHREAD_COND_INITIALIZER;
 static pthread_t active_thread;
-static int64_t published_distance,published_eta,published_remaining,published_sample;
+static int64_t published_distance,published_eta,published_remaining,published_sample,published_zone;
 
 static void *publish_active(void *unused) {
     (void)unused;
@@ -67,6 +67,7 @@ void bus_text_int(bus_text_builder_t *b, const char *key, int64_t value) {
     if(!strcmp(key,"eta_seconds"))published_eta=value;
     if(!strcmp(key,"time_remaining_seconds"))published_remaining=value;
     if(!strcmp(key,"time_remaining_sample_ms"))published_sample=value;
+    if(!strcmp(key,"destination_timezone_minutes"))published_zone=value;
 }
 void bus_text_uint(bus_text_builder_t *b, const char *key, uint64_t value) {
     bus_text_int(b, key, (int64_t)value);
@@ -91,11 +92,60 @@ hook_result_t bus_send_text(uint16_t type, uint8_t flags, bus_text_builder_t *b)
     return HOOK_OK;
 }
 
+static void route(const char *provider,uint8_t state) {
+    uint8_t bytes[128]={0x40,0x40,0,0,0x52,0x01}, index[2]={0,9};
+    size_t n=6;
+    n+=iap2_build_tlv(bytes+n,sizeof(bytes)-n,RGD_TLV_ROUTE_GUIDANCE_STATE,&state,1);
+    n+=iap2_build_tlv(bytes+n,sizeof(bytes)-n,RGD_TLV_SOURCE_NAME,(const uint8_t *)provider,strlen(provider));
+    if(state)n+=iap2_build_tlv(bytes+n,sizeof(bytes)-n,RGD_TLV_MANEUVER_LIST,index,2);
+    write_be16(bytes+2,(uint16_t)n);
+    iap2_frame_t frame={0};frame.msgid=IAP2_MSG_ROUTE_GUIDANCE_UPDATE;frame.frame_len=n;
+    context.raw_buf=bytes;context.raw_len=n;context.direction=MSG_DIR_INCOMING;
+    rgd_message_handler(&context,&frame);
+}
+
 int main(void) {
+    route("Provider A",1);
+    rgd_maneuver_t bound={0};bound.present=RGD_MAN_INDEX|RGD_MAN_TYPE;
+    bound.index=9;bound.maneuver_type=1;write_bus_maneuver_partial(&bound);
+    int bound_slot=rgd_slot_for_iap_index(9,false);
+    assert(bound_slot>=0 && g_rgd.slot_origin[bound_slot]==0);
+    route("Provider B",1);
+    assert(g_rgd.emitted_route_state==1);
+    bound_slot=rgd_slot_for_iap_index(9,false);
+    assert(bound_slot>=0 && !(g_rgd.slot_cache[bound_slot].present & RGD_MAN_TYPE));
+    route("Provider A",5);
+    assert(g_rgd.emitted_route_state==5);
+    route("Provider B",0);
+    assert(!g_rgd.emitted_route_state && !g_rgd.state_zero_started_ms);
+    rgd_clear_state("fixture source checks complete");
+    rgd_update_cache_reset();
+    rgd_maneuver_map_reset();
+    g_rgd.have_update = false;
+    rgd_maneuver_t early = {0};
+    early.present = RGD_MAN_INDEX | RGD_MAN_TYPE;
+    early.index = 9; early.maneuver_type = 1;
+    write_bus_maneuver_partial(&early);
+    int early_slot = rgd_slot_for_iap_index(9, false);
+    assert(early_slot >= 0 && g_rgd.slot_cache[early_slot].maneuver_type == 1);
+    rgd_update_t start = {0};
+    start.present = RGD_UPD_ROUTE_STATE | RGD_UPD_MANEUVER_LIST;
+    start.route_state = 1; start.maneuver_list_count = 1; start.maneuver_list[0] = 9;
+    write_bus_update_partial(&start);
+    assert(g_rgd.current_list_count == 1 && g_rgd.slot_cache[early_slot].maneuver_type == 1);
+    rgd_update_cache_reset();
+    rgd_maneuver_map_reset();
     rgd_update_t trip={0};
     trip.present=RGD_UPD_DESTINATION|RGD_UPD_SOURCE_NAME|RGD_UPD_ETA|RGD_UPD_TIME_REMAINING|RGD_UPD_DISTANCE_REMAINING;
     strcpy(trip.destination,"First");strcpy(trip.source_name,"Maps");
     trip.eta=1900000000;trip.time_remaining=900;trip.distance_remaining=10000;
+    trip.present|=RGD_UPD_DEST_TIMEZONE;trip.destination_timezone_minutes=-300;
+    trip.source_name[0]=0;
+    write_bus_update_partial(&trip);
+    rgd_update_t source_only={0};source_only.present=RGD_UPD_SOURCE_NAME;strcpy(source_only.source_name,"Maps");
+    write_bus_update_partial(&source_only);
+    assert(published_distance==10000 && published_remaining==900 && published_zone==-300);
+    strcpy(trip.source_name,"Maps");
     write_bus_update_partial(&trip);
     assert(published_sample>0 && published_remaining==900 && published_distance==10000);
     int64_t receipt=published_sample;
