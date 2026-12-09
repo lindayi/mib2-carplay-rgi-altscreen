@@ -18,6 +18,7 @@ public final class AltScreenContextTest implements InvocationHandler {
     volatile int current = 74;
     volatile boolean pauseReconcile;
     volatile boolean rejectRefresh, ignoreVideoWrites;
+    int kombiVariant;
     final CountDownLatch paused = new CountDownLatch(1);
     final CountDownLatch resume = new CountDownLatch(1);
     Object dm;
@@ -43,6 +44,8 @@ public final class AltScreenContextTest implements InvocationHandler {
     }
 
     public Object invoke(Object proxy, Method method, Object[] args) throws Exception {
+        if (method.getName().equals("getSysConst") && ((Integer)args[0]).intValue() == 541)
+            return Integer.valueOf(kombiVariant);
         if (method.getName().equals("getDisplayManager")) return dm;
         if (method.getName().equals("switchContext") && ((Integer)args[1]).intValue() == 1) {
             switchTo(((Integer)args[0]).intValue());
@@ -207,6 +210,7 @@ public final class AltScreenContextTest implements InvocationHandler {
         set(AltScreenVideo.class, "readyPath", ready.getPath());
 
         AltScreenContextTest capture = new AltScreenContextTest();
+        capture.kombiVariant = args.length == 0 ? 0 : Integer.parseInt(args[0]);
         compositionContract(capture);
         FrameworkRef fw = new FrameworkRef((IContext)capture.proxy(IContext.class));
         final ScreenModule module = new ScreenModule();
@@ -276,8 +280,12 @@ public final class AltScreenContextTest implements InvocationHandler {
         capture.await(74, "disconnect restores stock");
         Thread.sleep(400);
         check(capture.current == 74 && !ScreenModule.isAltScreenVideo(), "stale markers ignored while disconnected");
-        check(!capture.rates.isEmpty() && capture.rates.get(capture.rates.size()-1).equals(30),
-            "controller left cluster frame rate stopped");
+        if (capture.kombiVariant == 2) {
+            check(capture.rates.isEmpty(), "FPK context path woke the unused MOST encoder: " + capture.rates);
+        } else {
+            check(!capture.rates.isEmpty() && capture.rates.get(capture.rates.size()-1).equals(30),
+                "controller left cluster frame rate stopped");
+        }
 
         active.delete(); ready.delete(); dir.delete();
         System.out.println("AltScreenContextTest: real context composition, map-preserving renderer rebind, readback/fallback, peer replacement, video loss, drift, reconnect and disconnect PASS");

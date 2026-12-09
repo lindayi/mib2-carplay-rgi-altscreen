@@ -113,7 +113,7 @@ public final class MapCards implements CarplayBus.Observer {
         String nextDestination=data.str("destination",destination);
         boolean newRoute=next>=0 && next!=routeGeneration;
         boolean newDestination=different(destination,nextDestination);
-        boolean newSource=different(source,nextSource);
+        boolean newSource=source!=null && source.length()!=0 && different(source,nextSource);
         if(newRoute || newSource || newDestination)clearTrip();
         if(newSource)sourceSupportsRg=-1;
         if(newRoute)routeGeneration=next;

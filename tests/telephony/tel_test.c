@@ -45,6 +45,19 @@ hook_result_t bus_send_text(uint16_t type, uint8_t flags, bus_text_builder_t* b)
 }
 
 static void parsers(void) {
+    char text[TEL_TEXT_MAX];
+    uint8_t unicode[TEL_TEXT_MAX+8];
+    memset(unicode, 'A', sizeof(unicode));
+    memcpy(unicode+TEL_TEXT_MAX-3, "\xf0\x9f\x91\x8b", 4);
+    iap2_tlv_t label={0};label.value=unicode;label.value_len=TEL_TEXT_MAX+1;
+    copy_str(text,&label);
+    assert(strlen(text)==TEL_TEXT_MAX-3);
+    label.value=(const uint8_t *)"A\xe2\x82\xac";label.value_len=4;
+    copy_str(text,&label);assert(!strcmp(text,"A\xe2\x82\xac"));
+    label.value=(const uint8_t *)"A\xed\xa0\x80";label.value_len=4;
+    copy_str(text,&label);assert(!strcmp(text,"A"));
+    label.value=NULL;label.value_len=0;
+    copy_str(text,&label);assert(!text[0]);
     uint8_t p[256], entry[100];
     size_t n, e;
     tel_lists_t lists, last;

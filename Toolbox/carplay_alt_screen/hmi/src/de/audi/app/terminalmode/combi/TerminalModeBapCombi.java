@@ -33,6 +33,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
     private volatile CombiBAPServiceTerminalMode bapService;
     private TerminalModeBapCombi.ActiveDeviceStateListener activeDeviceListener;
     private final IAudioStateListener audioStateListener;
+    private volatile boolean audioFocusActive;
     private final com.luka.carplay.routeguidance.MapCards mapCards=new com.luka.carplay.routeguidance.MapCards();
 
     public TerminalModeBapCombi(IContext icontext) {
@@ -79,6 +80,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
     }
 
     public void deinit() {
+        this.clearCarPlayMetadata();
         this.mapCards.stop();
         try { com.luka.carplay.settings.SettingsRuntime.stop(); }
         catch(RuntimeException error){com.luka.carplay.framework.Log.e("Settings","shutdown failed",error);}
@@ -91,6 +93,11 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
         this.context.getEventBus().unregisterListener(this.cachingEventListener);
         this.context.getDeviceManager().removeActiveDeviceListener(this.activeDeviceListener);
         this.context.getAudioManager().removeAudioContextListener(this.audioStateListener);
+    }
+
+    private void clearCarPlayMetadata() {
+        this.cachingEventListener.clearCarPlayEvents();
+        this.eventListener.clearCarPlayStation();
     }
 
     private final class ActiveDeviceStateListener implements IActiveDeviceStateListener {
@@ -147,7 +154,10 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
              * ACTIVATING / ACTIVE) report carplay=true, so this only fires on a genuine drop.  onDeactivate()
              * is idempotent (no-op unless active), so it is safe.  It also releases the cluster pin
              * (ScreenModule.isConnected()), so the stock map and the View button work again. */
-            if (!tmdevice.isCarplayDevice()) this.this$0.mapCards.resetSession();
+            if (!tmdevice.isCarplayDevice()) {
+                this.this$0.mapCards.resetSession();
+                this.this$0.clearCarPlayMetadata();
+            }
             if (!tmdevice.isCarplayDevice() && com.luka.carplay.core.CarPlayApp.isSessionConnected()) {
                 try {
                     com.luka.carplay.core.CarPlayApp.onDeactivate();
@@ -177,6 +187,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
         }
 
         public void audioFocusChanged(boolean flag) {
+            this.this$0.audioFocusActive = flag;
             this.this$0.lc.log(10000000, "[%1.audioFocusChanged] %2", "TerminalModeBapCombi", new Boolean(flag));
             if (flag) {
                 this.this$0.context.getEventBus().registerListener(this.this$0.eventListener);
@@ -192,6 +203,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
         private final TrackDataChangedEvent INVALID_TRACK;
         private TrackPlayPositionEvent lastPlayPositionEvent;
         private TrackDataChangedEvent lastTrackData;
+        private boolean fromCarPlay;
         private final TerminalModeBapCombi this$0;
 
         private CachingEventListener(TerminalModeBapCombi terminalmodebapcombi) {
@@ -202,10 +214,11 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
             this.lastTrackData = this.INVALID_TRACK;
         }
 
-        public void updateNowPlayingData(TrackDataChangedEvent trackdatachangedevent) {
+        public synchronized void updateNowPlayingData(TrackDataChangedEvent trackdatachangedevent) {
             this.lastTrackData = trackdatachangedevent;
+            this.fromCarPlay = this.this$0.context.getDeviceManager().getActiveDevice().isCarplayDevice();
             this.this$0.mapCards.track(trackdatachangedevent,
-                this.this$0.context.getDeviceManager().getActiveDevice().isCarplayDevice());
+                this.fromCarPlay);
         }
 
         public void updatePlaybackInfo(PlaybackInfoChangedEvent info) {
@@ -217,7 +230,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
             this.lastPlayPositionEvent = trackplaypositionevent;
         }
 
-        public void sendCachedEvents() {
+        public synchronized void sendCachedEvents() {
             if (!this.INVALID_TIME.equals(this.lastPlayPositionEvent)) {
                 this.this$0.eventListener.updatePlayPosition(this.lastPlayPositionEvent);
             }
@@ -227,9 +240,14 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
             }
         }
 
-        public void clearCachedEvents() {
+        public synchronized void clearCachedEvents() {
             this.lastPlayPositionEvent = this.INVALID_TIME;
             this.lastTrackData = this.INVALID_TRACK;
+            this.fromCarPlay = false;
+        }
+
+        synchronized void clearCarPlayEvents() {
+            if (fromCarPlay) clearCachedEvents();
         }
     }
 
@@ -269,6 +287,7 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
         private String currentAlbum = "";
         private boolean sentWithoutCover = false;
         private boolean metadataFromCarPlay = false;
+        private int metadataGeneration;
 
         private EventListener(TerminalModeBapCombi terminalmodebapcombi) {
             this.this$0 = terminalmodebapcombi;
@@ -277,15 +296,18 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
         /* Bus callbacks run on CarplayBus's reader. Marshal the BAP mutation to TerminalMode's
          * stock dispatcher and re-check the source after the handoff. */
         public void onNewCoverArt(final String path, final int artId) {
+            final int generation;
+            synchronized (this) { generation = metadataGeneration; }
             try {
                 this.this$0.context.getDispatcher().execute(new Runnable() {
-                    public void run() { applyCoverArt(path, artId); }
+                    public void run() { applyCoverArt(path, artId, generation); }
                 });
             } catch (Throwable t) { /* component is shutting down */ }
         }
 
-        private synchronized void applyCoverArt(String path, int artId) {
-            if (!com.luka.carplay.core.CarPlayApp.isActive() || !metadataFromCarPlay) return;
+        private synchronized void applyCoverArt(String path, int artId, int generation) {
+            if (generation != metadataGeneration || !this.this$0.audioFocusActive ||
+                !com.luka.carplay.core.CarPlayApp.isActive() || !metadataFromCarPlay) return;
             if (currentTitle.length() > 0 || currentArtist.length() > 0 || currentAlbum.length() > 0) {
                 int effId = artId;
                 if (sentWithoutCover) { effId = artId + 1; sentWithoutCover = false; }  /* new id forces VC refresh */
@@ -300,26 +322,39 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
             if (title == null) title = "";
             if (artist == null) artist = "";
             if (album == null) album = "";
+            boolean changed = !title.equals(currentTitle) || !artist.equals(currentArtist) || !album.equals(currentAlbum);
+            if (changed) ++metadataGeneration;
             currentTitle = title; currentArtist = artist; currentAlbum = album;
-            metadataFromCarPlay = com.luka.carplay.core.CarPlayApp.isActive();
+            metadataFromCarPlay = this.this$0.context.getDeviceManager().getActiveDevice().isCarplayDevice();
 
             com.luka.carplay.coverart.CoverArt ca = com.luka.carplay.coverart.CoverArt.getInstance();
-            if (com.luka.carplay.core.CarPlayApp.isActive() && ca.hasCoverArt()) {
+            if (metadataFromCarPlay && ca.hasCoverArt()) {
                 sentWithoutCover = false;
                 sendNowPlaying(title, artist, album, ca.getPath(), ca.getArtId());
             } else {
-                sentWithoutCover = com.luka.carplay.core.CarPlayApp.isActive();
+                sentWithoutCover = metadataFromCarPlay;
                 sendNowPlaying(title, artist, album, null, 0);
             }
         }
 
         /** Never merge a new session's artwork with metadata cached for the previous CP/AA source. */
         private synchronized void resetCoverMerge() {
+            ++metadataGeneration;
             currentTitle = "";
             currentArtist = "";
             currentAlbum = "";
             sentWithoutCover = false;
             metadataFromCarPlay = false;
+        }
+
+        private synchronized void clearCarPlayStation() {
+            boolean owned = metadataFromCarPlay;
+            resetCoverMerge();
+            if (!owned || !this.this$0.audioFocusActive) return;
+            sendNowPlaying("", "", "", null, 0);
+            this.this$0.bapService.updatePlayPosition(PlayPosition.builder()
+                .setTimePosition(TimeStamp.getInstanceFromSeconds(65535))
+                .setTotalPlayTime(TimeStamp.getInstanceFromSeconds(65535)).build());
         }
 
         /* Stock now-playing send + optional CarPlay cover-art picture. */

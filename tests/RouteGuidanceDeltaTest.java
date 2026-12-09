@@ -76,6 +76,15 @@ public final class RouteGuidanceDeltaTest {
         check(state.maneuverState==-1 && state.mAfterRoad[0]==null && state.lgIndex[3]==-1 && state.laneGuidanceShowing==-1,
             "new route reused old slot version and inherited route/lane data");
         check(state.dirtyMask!=0 && state.mVer[0]==2 && state.routeGeneration==101,"new generation failed to publish");
+        feed(parse,rg,"m0_full:n:1\nm0_ver:n:2\nm0_type:n:2\n");
+        check(state.mType[0]==2 && state.mAfterRoad[0]==null && !state.mTurnAnglePresent[0]
+            && state.mExitAngle[0]==1000,"complete maneuver retained absent fields");
+        state.clearDirty();
+        feed(parse,rg,"m0_full:n:1\nm0_ver:n:2\nm0_type:n:2\n");
+        check(state.dirtyMask==0,"identical full snapshot dirtied presentation");
+        feed(parse,rg,"m0_full:n:1\nm0_ver:n:2\n");
+        check(state.mType[0]==-1 && state.maneuverOrder[0]==0,
+            "reserved current slot did not withdraw stale maneuver");
         System.out.println("RouteGuidanceDeltaTest: delta retention, route lifecycle, slot reuse, generation reset, independent lanes and +/-1000 sentinels PASS");
     }
 }

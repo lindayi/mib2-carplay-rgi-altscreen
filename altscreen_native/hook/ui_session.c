@@ -88,6 +88,16 @@ uint32_t alt_ui_session_epoch(void *receiver) {
     return epoch;
 }
 
+int alt_ui_session_is_latest(void *receiver, uint32_t epoch) {
+    int current, i;
+    lock();
+    i = find(receiver);
+    current = epoch && epoch == newest_epoch && i >= 0 &&
+        sessions[i].epoch == epoch && !sessions[i].closing;
+    unlock();
+    return current;
+}
+
 uint32_t alt_ui_session_begin(void *receiver) {
     int i;
     uint32_t epoch = 0;

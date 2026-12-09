@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Exercise production night command construction and stock-call forwarding."""
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path(__file__).resolve().parents[1]
+out = Path(sys.argv[1]).resolve()
+out.mkdir(parents=True, exist_ok=True)
+source = (root / "hook/p1404_airplay.c").read_text()
+
+
+def function(signature):
+    start = source.index(signature)
+    return source[start:source.index("\n}", start) + 2] + "\n"
+
+
+fixture = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+#include "p1404_abi.h"
+#include "ui_session.h"
+typedef void *cf_obj;
+struct object {
+    char text[64];
+    struct object *type, *params, *uuid;
+    int mode, has_mode;
+};
+static struct object pool[16];
+static unsigned allocated, sent, stock_calls, retained;
+static int admission=1, ready=1, stock_rc, night_seen;
+int p1404_identity_ok=1;
+static volatile int cluster_night=-1;
+static volatile unsigned cluster_night_guard;
+static uint32_t cluster_night_epoch;
+static void *cluster_night_receiver;
+static struct altscreen_display display={.uuid="cluster-fixture-uuid"};
+static struct object *object(void) { assert(allocated<16);return &pool[allocated++]; }
+static void *dict(void *a,int b,void *c,void *d,void *e) {
+    (void)a;(void)b;(void)c;(void)d;(void)e;return object();
+}
+static void *string(const char *s,int n) {
+    (void)n;struct object *v=object();snprintf(v->text,sizeof(v->text),"%s",s);return v;
+}
+static int set(void *d,const char *key,void *value) {
+    struct object *o=d;
+    if(!strcmp(key,"type"))o->type=value;
+    else if(!strcmp(key,"params"))o->params=value;
+    else if(!strcmp(key,"uuid"))o->uuid=value;
+    else assert(0);
+    return 1;
+}
+static int set_i64(void *d,const char *key,int64_t value) {
+    assert(!strcmp(key,"nightMode"));((struct object *)d)->mode=(int)value;
+    ((struct object *)d)->has_mode=1;return 1;
+}
+static void *(*cf_dict_create_mutable)(void *,int,void *,void *,void *)=dict;
+static void *(*cf_str_new)(const char *,int)=string;
+static void *cf_dict_set=(void *)1,*cf_release=(void *)1;
+#define cf_dict_set_cstr_obj set
+static void cf_release_safe(void *p){(void)p;}
+void altscreen_log(const char *fmt,...){(void)fmt;}
+const struct altscreen_display *altscreen_cluster_display(void){return &display;}
+static int alt_oem_map_startup_ready(void){return ready;}
+static int alt_phone_card_mode(void){return 0;}
+struct alt111_event_context {
+    void *receiver,*stream;uint32_t generation,event_seq;
+    int event_kind,event_value,refs,queued,callback_called;
+};
+typedef int (*airplay_send_command_fn)(void *,void *,void *);
+static int stock_command(void *a,void *b,void *c){(void)a;(void)b;(void)c;return 0;}
+static void *expected_receiver=(void *)42;
+static int stock_night(void *session,int night,void *completion,void *context) {
+    assert(session==expected_receiver && completion==(void *)7 && context==(void *)8);
+    ++stock_calls;night_seen=night;return stock_rc;
+}
+void *p1404_stock_symbol_named(const char *name) {
+    if(!strcmp(name,"AirPlayReceiverSessionSetNightMode"))return (void *)stock_night;
+    assert(!strcmp(name,"AirPlayReceiverSessionSendCommand"));return (void *)stock_command;
+}
+static int alt_airplay_retain_object(void *p){(void)p;++retained;return 1;}
+static void alt_airplay_release_object(void *p){(void)p;assert(retained);--retained;}
+static int p1404_cockpit_native_command_acquire(void *r,void *s,uint32_t g) {
+    assert(r==expected_receiver && s==(void *)9 && g==4);
+    if(admission)++retained;return admission;
+}
+static void alt111_event_context_release(struct alt111_event_context *ctx) {
+    if(--ctx->refs==0)free(ctx);
+}
+static int guarded_command_submit(airplay_send_command_fn fn,void *r,void *command,
+                                  struct alt111_event_context *ctx) {
+    (void)fn;assert(r==expected_receiver);
+    struct object *o=command;
+    assert(!strcmp(o->type->text,"setNightMode") && o->params &&
+        o->params->uuid && !strcmp(o->params->uuid->text,display.uuid));
+    assert(o->params->has_mode && o->params->mode==ctx->event_value);
+    assert(ctx->event_kind==ALT111_EVENT_NIGHT_MODE && ctx->event_seq==17);
+    ++sent;
+    alt111_event_context_release(ctx);
+    return 0;
+}
+'''
+fixture += function("int alt_cluster_night_mode(")
+fixture += function("static void publish_cluster_night(")
+fixture += function("static int alt_send_cluster_event_impl(")
+fixture += function("int alt_send_cluster_night(")
+fixture += function("int AirPlayReceiverSessionSetNightMode(")
+fixture += r'''
+int main(void) {
+    assert(alt_cluster_night_mode()==-1);
+    uint32_t epoch=alt_ui_session_begin(expected_receiver);
+    assert(epoch && !altscreen_ui_session_generation());
+    assert(!AirPlayReceiverSessionSetNightMode(expected_receiver,1,(void *)7,(void *)8));
+    assert(stock_calls==1 && night_seen==1 && alt_cluster_night_mode()==1);
+    publish_cluster_night(0,0,NULL);
+    assert(alt_cluster_night_mode()==1); /* Ready publication is not needed to cache stock mode. */
+    alt_ui_session_note(expected_receiver,epoch,1,1,1);
+    void *other=(void *)43;
+    uint32_t next=alt_ui_session_begin(other);
+    assert(!AirPlayReceiverSessionSetNightMode(expected_receiver,0,(void *)7,(void *)8));
+    assert(stock_calls==2 && alt_cluster_night_mode()==1); /* old session cannot change mirror mode */
+    alt_ui_session_forget(expected_receiver);
+    alt_ui_session_forget(other);
+    epoch=alt_ui_session_begin(expected_receiver);assert(epoch>next);
+    alt_ui_session_note(expected_receiver,epoch,1,1,1);
+    stock_rc=-1;
+    assert(AirPlayReceiverSessionSetNightMode(expected_receiver,0,(void *)7,(void *)8)==-1);
+    assert(alt_cluster_night_mode()==1);
+    stock_rc=0;
+    assert(!AirPlayReceiverSessionSetNightMode(expected_receiver,0,(void *)7,(void *)8));
+    assert(alt_cluster_night_mode()==0 && stock_calls==4);
+    publish_cluster_night(1,epoch,NULL);
+    assert(alt_cluster_night_mode()==0); /* /info cannot undo current live DIO value. */
+    alt_ui_session_closing(expected_receiver);
+    alt_ui_session_forget(expected_receiver);
+    publish_cluster_night(1,0,NULL);
+    assert(alt_cluster_night_mode()==1); /* New session may seed a changed car theme. */
+    assert(!alt_send_cluster_night(expected_receiver,(void *)9,4,17,1));
+    assert(sent==1 && !retained);
+    memset(pool,0,sizeof(pool));allocated=0;admission=0;
+    assert(alt_send_cluster_night(expected_receiver,(void *)9,4,17,0)!=0);
+    assert(sent==1 && !retained);
+    memset(pool,0,sizeof(pool));allocated=0;admission=1;ready=0;
+    assert(alt_send_cluster_night(expected_receiver,(void *)9,4,17,0)!=0);
+    assert(sent==1 && !retained);
+    puts("NATIVE_NIGHT_WIRE=PASS UUID-only, exact mode, stock forwarding, admission/session guards");
+}
+'''
+path = out / "night_wire.fixture.c"
+path.write_text(fixture)
+exe = out / "night_wire_test"
+subprocess.run(["cc", "-std=gnu99", "-O1", "-g", "-fsanitize=address,undefined",
+                "-I" + str(root / "hook"), str(path), str(root / "hook/ui_session.c"),
+                "-o", str(exe)], check=True)
+subprocess.run([str(exe)], check=True)

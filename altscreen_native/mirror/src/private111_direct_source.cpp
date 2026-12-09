@@ -2,6 +2,8 @@
 #include "private111_direct_shm.h"
 
 #include <errno.h>
+#include <limits.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -318,6 +320,17 @@ bool Private111DirectSource::current_session_active() {
            hp != 0u && fp != 0u && hp == fp &&
            h264_->generation == frames_->generation &&
            h264_->stream_cookie == frames_->stream_cookie;
+}
+
+bool Private111DirectSource::current_frame_valid() {
+    if (!decoded_ready_ || !last_sequence_ || !current_session_active()) return false;
+    if (writer_pid_ <= 1u || writer_pid_ > INT_MAX ||
+        (kill((pid_t)writer_pid_, 0) != 0 && errno != EPERM)) return false;
+    __sync_synchronize();
+    return frames_->active && h264_->active &&
+        frames_->writer_pid == writer_pid_ && frames_->generation == generation_ &&
+        frames_->stream_cookie == stream_cookie_ && h264_->writer_pid == writer_pid_ &&
+        h264_->generation == generation_ && h264_->stream_cookie == stream_cookie_;
 }
 
 bool Private111DirectSource::read_frame(VideoFrame *frame) {

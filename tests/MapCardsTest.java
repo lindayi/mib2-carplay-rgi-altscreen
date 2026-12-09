@@ -96,6 +96,11 @@ public final class MapCardsTest {
             check(MapCards.snapshot(true,false).title.equals("Caf\u00e9"),"media Unicode preserved");
             send(peer,CarplayBus.EVT_RGD_UPDATE,"route_state:n:1\n");
             check(!copy().trip,"no empty trip card before any usable trip value");
+            send(peer,CarplayBus.EVT_RGD_UPDATE,"route_state:n:1\nsource_name:s:\ndist_dest_m:n:10000\n");
+            send(peer,CarplayBus.EVT_RGD_UPDATE,"dist_dest_m:n:7500\nroute_state:n:5\n");
+            send(peer,CarplayBus.EVT_RGD_UPDATE,"source_name:s:Maps\n");
+            send(peer,CarplayBus.EVT_RGD_UPDATE,"route_state:n:1\ndist_dest_m:n:7500\n");
+            check(copy().progress==250,"late provider name reset the trip baseline");
             send(peer,CarplayBus.EVT_RGD_UPDATE,"route_generation:n:4\nroute_state:n:1\nsource_name:s:Maps\n"
                 +"destination:s:A\neta_seconds:n:1900000000\ndist_dest_m:n:10000\n"
                 +"time_remaining_seconds:n:900\ndestination_timezone_minutes:n:-300\n");

@@ -201,8 +201,10 @@ public final class AltScreenLayoutLifecycleTest {
             quiet(peer, "successful startup request must not repeat on native replay or worker ticks");
             AltScreenCluster.setVideoReady(true);
             AltScreenCluster.flushLayout(); quiet(peer, "initial video edge coalesces with startup request");
-            route(peer, "route_generation:n:100\nroute_state:n:1\nsource_name:s:Google Maps\n");
+            route(peer, "route_generation:n:100\nroute_state:n:1\nsource_name:s:\n");
             flush(peer, TOP);
+            route(peer, "route_generation:n:100\nroute_state:n:1\nsource_name:s:Google Maps\n");
+            AltScreenCluster.flushLayout(); quiet(peer, "first provider name only enriches the current route");
             for (int i = 0; i < 50; i++) {
                 route(peer, "route_generation:n:100\nroute_state:n:1\nvisible_in_app:n:" + (i % 2)
                     + "\ndist_maneuver_m:n:" + i + "\nm0_ver:n:" + i + "\n");
