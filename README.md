@@ -127,7 +127,8 @@ matching card/originals available for recovery.
 | Earlier vehicle use | Owner reports confirm working features on earlier builds, including navigation labels and repaired menus/mascots. Those reports predate the current performance candidate and are not exhaustive acceptance tests. |
 | Current source | Includes the V3.8 Fix1 integration, compatible Luka ports and reviewed installation/recovery fixes. |
 | Host validation | Native/Java suites, renderer previews, QNX cross-build and staged installation/rollback/rescue tests provide software evidence, not execution of the complete QNX/vehicle path. |
-| Current performance candidate | Prepared for a vehicle trial; its Maps30, reduced decoder queues, MCD behavior and new recovery path are not yet vehicle-validated. |
+| Current performance candidate | Owner confirms installing the October package. The performance changes and new recovery path have not been independently validated on the vehicle. |
+| M2 Pro adapter | Owner reports it works when connected after the native Audi map is ready. Early cold-boot connection can freeze or blacken only the cluster; reconnecting recovers it. [Investigation and workaround](docs/input/m2-pro-startup.md). |
 
 Known limits worth reading before use:
 

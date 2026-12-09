@@ -124,6 +124,60 @@ the remaining replaced files for manual review.
 
 ## Updating the baseline
 
+### 2026-12-09 upstream assessment and M2 Pro startup
+
+Read-only comparison against local `dd4531c3` and the October runtime package
+`285d530e`. This section does **not** advance any source pin or claim that the
+listed fixes are installed.
+
+| Upstream | Fetched head | Delta from our reference |
+| --- | --- | --- |
+| Allemon | `396ae65f4a552f48f69cfd7f1919f687d11288b8` | Main has moved to source V3.8 Fix1, plus night synchronization, geometry/card behavior, GEM settings/defaults and startup artwork. |
+| yuedizhibo | `bab2b658c3ef1ea11ba2686499bf38ce032fd609` | Since `652448d`, only README/gitignore and another vehicle's test report changed. No Toolbox runtime delta; latest published release remains V3.8 Fix1. |
+| Luka | `613ae7b18d28814248d3f58940330480a3c1b145` | 264 commits after `a63d5474`, with a large consolidation and new audio/native-wireless/input stacks. This is not a safe blanket cherry-pick or replacement of our single-owner integration. |
+
+The owner confirms the October package was installed and the M2 Pro adapter works
+when connected after the native Audi map is ready. Early cold-boot connection
+can freeze/blacken the cluster while main CarPlay/audio continue. Replugging
+recovers it. See [startup evidence and fix priorities](input/m2-pro-startup.md).
+
+| Priority / decision | Candidate | Integration assessment |
+| --- | --- | --- |
+| First: startup | Luka `e085d2da`, skip encoder-rate writes on `sysConst(541)==2` | Our retained vehicle log has that value; exact stock MU1316 bypasses rate updates on this branch. Port the condition into `ClusterStateController`, not a second context owner. The owner's failure cause remains unconfirmed. |
+| First: startup | Local duplicate first-frame gate | Production-main host probe accepts a two-frame recovery burst but waits for another two before display creation. Preserve current-session freshness through startup; do not reintroduce the withdrawn yuedizhibo PR62 wholesale. |
+| Next: guidance correctness | Luka `ca5d158c`, `e253b98f`, `31984a76` | Packet-order handling and one active maneuver snapshot for HUD/renderer are worth adapting. Our native parser still rejects a maneuver before the first route snapshot. Preserve local destination-timezone/duration fields, lower-bar-only mode, cards and teardown ownership. |
+| Next: media/calls | Luka `dad5521f`, `1a3836a3`, `61d87dfc`, `3567de1f` | Title/artist deltas, clear-on-departure and readable/disambiguated contact names are useful. Their current media pipeline is newer than ours; port the coherent behavior and tests, not one late commit without prerequisites. Preserve local track/artwork-generation rules. |
+| Worth a scoped port | Allemon `48eb0ebd`, cluster-specific night mode | Better than its old global day/night toggle kick. Use our generation-fenced native queue; do not add another settings store or copy its busy-thread/drop-new-update behavior as-is. |
+| Worth evaluating | Luka `98610818`, `showsInstruments` capability | Intended to correct Apple Maps cluster versus center-screen behavior. Our advertisement currently lacks this property. Requires combined Identify/display-dictionary fixtures and an app trial; not a known M2 Pro boot fix. |
+| Compare, do not duplicate | Luka `8a6b2204`, `e9e12915`, `8bc44f0a`, recent-call local time | We already have NavigationJobs restoration, serialized route-zero enqueue, absent-junction handling and HU-local recents. Check remaining upstream differences rather than replacing these adapters and losing local fixes. |
+| Needs a policy choice | Allemon SMALL keep/behind-dial card, safe-area/shift controls and owner defaults | These change the accepted geometry, View behavior or preference ownership. Keep normal-MMI/VC controls and one settings schema. Do not silently import GEM writers or switch the accepted SMALL policy. |
+| Separate feature decision | Luka native wireless, touch cursor, console-key remapping, audio/upmix and vehicle data | Potential future work, not an M2 Pro startup patch. Native wireless adds daemon/driver/network/pairing changes; the user already has a working external adapter. Audio/input additions need their own hardware, UX and rollback decisions. |
+| Do not adopt here | Startup branding, other-model/Android Auto/dongle-firmware ports | Outside the current scope or contrary to retained policy. |
+
+Open proposals were also checked:
+
+- Allemon's checksum PR
+  [Allemon/mib2-carplay-rgi-altscreen#7](https://github.com/Allemon/mib2-carplay-rgi-altscreen/pull/7)
+  is already covered locally. Its still-open night PR
+  [Allemon/mib2-carplay-rgi-altscreen#14](https://github.com/Allemon/mib2-carplay-rgi-altscreen/pull/14)
+  is not the final main-branch night implementation.
+- [yuedizhibo/MHI2Q-CarPlay-AltScreen#90](https://github.com/yuedizhibo/MHI2Q-CarPlay-AltScreen/pull/90)
+  moves the FULL card safe-area top from 72 to 88, adds geometry checks and keeps
+  SMALL unchanged. It changes presentation, not cold-start recovery.
+  [yuedizhibo/MHI2Q-CarPlay-AltScreen#77](https://github.com/yuedizhibo/MHI2Q-CarPlay-AltScreen/pull/77)
+  adds opt-in SSH/internal-volume installation; it needs adaptation to our
+  unit-bound transaction and recovery contract, not direct script replacement.
+- Luka's existing layout/mode/context PRs still compete with our selected owners.
+  Waze OCR/card proposals are separate features. Its
+  [V851SE dongle port](https://github.com/luka-dev/mib2q-carplay-rgi/pull/142)
+  targets different hardware, not M2 Pro. The
+  [offline-build mount fix](https://github.com/luka-dev/mib2q-carplay-rgi/pull/156)
+  targets a native-wireless builder we do not use.
+
+This is a prioritized source/issue assessment, not an audit of every changed line.
+The safe first batch is startup correctness. Keep the larger feature migrations
+separate so a parked comparison can identify what changed.
+
 ### 2026-10-27 compatible Luka ports
 
 The owner approved including and enabling all three performance features in the

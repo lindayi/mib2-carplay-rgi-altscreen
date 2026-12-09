@@ -359,6 +359,29 @@ Earlier JSON reports are historical, not necessarily the current build.
 
 ## Vehicle evidence and the current open issue
 
+### M2 Pro cold-start ordering: 2026-12-09
+
+- Owner confirms installing the October 27 package (prepared source `285d530e`;
+  installed ID not independently read back). M2 Pro works when connected after
+  the native Audi map is ready. Early cold-boot CarPlay can leave VC black/frozen;
+  main CarPlay/audio remain working. Replugging recovers it. Standby/wake and the
+  adapter/iOS versions are not established; no new failure export is available.
+- Retained vehicle logs show `sysConst(541)=2`; exact stock MU1316
+  `CombiMapController` bypasses `updateFrameRate` on that branch. Luka's new
+  `e085d2da` does the same. Our controller still writes 0/30: prioritize the
+  conditional port rather than treating the earlier unconditional 30 rule as
+  stock behavior. No encoder deadlock is yet proven for this owner's failure.
+- Production mirror main-loop host probe confirms the late-attach gate consumes
+  two fresh frames, then the startup loop waits for another two. A quiet
+  two-frame burst never reaches display creation; four reaches the fixture's
+  intentionally failing backend. Preserve same-session evidence across those
+  phases without accepting stale/single frames. This is a reproduced source
+  defect, not proof of the M2 Pro's failed-boot packet pattern.
+- Upstream native-wireless HMI gates and independent OMX-loader fixes are not
+  drop-in external-adapter fixes. Keep one context owner and never silently reset
+  USB/disconnect CarPlay. Investigation only: runtime/pins/SD remain unchanged.
+  See `docs/input/m2-pro-startup.md` and the December upstream assessment.
+
 ### Centered-panel and four-mascot trial: 2026-09-29
 
 - After the `aac9ddb` card preparation, the owner reports it "mostly works great".
