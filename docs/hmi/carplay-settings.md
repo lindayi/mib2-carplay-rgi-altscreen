@@ -548,6 +548,12 @@ This removes our added stream negotiation from the new receiver process. It is
 **not proof that a particular wireless adapter works**; that acceptance test must
 be performed on the car with a fresh connection.
 
+On December 9 the owner reported the M2 Pro working after the native Audi map is
+ready. Connecting during cold boot can leave the cluster black or frozen while
+main CarPlay/audio continue; reconnecting the adapter recovers it. This is
+conditional owner evidence, not a general adapter or Master Off acceptance test.
+See [startup investigation and current workaround](../input/m2-pro-startup.md).
+
 ## Persistence and concurrency
 
 `/mnt/persist/var/app/carplay_altscreen/preferences` is a strict, versioned

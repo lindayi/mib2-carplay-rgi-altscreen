@@ -68,10 +68,12 @@ numbering (decompiled switch FUN_00638d44): `0 KVS_Invalid, 1 KVS_RGI, 2 KVS_RGI
   behind it, so the VC receives one stream = native map + our maneuver overlay.
 - Displayable 98 has no stock owner, so binding it is not a race. The old id-20 takeover / flapping
   is gone - see [display-contexts](display-contexts.md).
-- The renderer runs **no `dmdt`**; all context routing is Java-driven from `ScreenModule`. Renderer
+- The renderer runs **no `dmdt`**; `ClusterStateController` owns context routing through the worker-free `ScreenModule` facade. Renderer
   protocol and scene engine: [maneuver-renderer](maneuver-renderer.md).
 
 ## ⚡ Rate
 
-`setUpdateRate(terminal 1, 30)` drives the encoder while ctx 80 is active; returned to the same 30 Hz
-after the stock-restore stop/switch sequence so terminal 1 never parks at 0 FPS.
+On the MOST-encoder branch, `setUpdateRate(terminal 1, 30)` drives the encoder
+while ctx 80 is active and restores 30 Hz after release. For `sysConst(541)==2`,
+the controller makes no rate writes, matching stock MU1316 behavior. Unknown or
+failed system-constant reads retain the legacy 0/30 sequence.

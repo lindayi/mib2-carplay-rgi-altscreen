@@ -26,7 +26,11 @@ javac -cp "$CP:$ASM" -d /tmp /src/tests/PreferencesTest.java /src/tests/NativeMe
     /src/tests/MascotControlTest.java /src/tests/NativeMenuThreadTest.java /src/tests/JavaLogRotationTest.java \
     /src/tests/SteeringWheelTraceTest.java /src/tests/NativeMenuPresentationTest.java /src/tests/VcPanelTest.java \
     /src/tests/VcPanelWorkerTest.java /src/tests/MapCardsTest.java /src/tests/MapCardControlTest.java \
-    /src/tests/SpeedSourceDiagnosticsTest.java /src/tests/SpeedBadgeTest.java
+    /src/tests/SpeedSourceDiagnosticsTest.java /src/tests/SpeedBadgeTest.java /src/tests/NowPlayingClearTest.java \
+    /src/tests/CoverArtMuxTest.java
+java -Xverify:all -cp /tmp:$CP NowPlayingClearTest
+# This isolated stock-module fixture has an optional diagnosis bundle absent on the host.
+java -Xverify:none -cp /tmp:$CP de.audi.app.combi.bap.app.audio.CoverArtMuxTest
 LD_PRELOAD=/tmp/qnx-tmp-contract.so java -cp /tmp:$CP JavaLogRotationTest
 java -cp /tmp:$CP com.luka.carplay.settings.PreferencesTest /src/build/mmi-tests/preferences /src/tests/fixtures/carplay-preferences.txt
 java -cp /tmp:$ASM PatchNavigationSettingsTest /tools/out/$STOCK_JAR_NAME

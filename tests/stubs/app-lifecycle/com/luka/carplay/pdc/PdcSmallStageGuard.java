@@ -4,4 +4,5 @@ package com.luka.carplay.pdc;
  * runs real CarPlayApp teardown with the shipping guard and drawer service. */
 public final class PdcSmallStageGuard {
     public static void carPlayDisconnected() { }
+    public static void retryPending() { }
 }

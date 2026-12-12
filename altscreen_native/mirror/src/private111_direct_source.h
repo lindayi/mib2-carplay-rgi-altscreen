@@ -15,6 +15,7 @@ public:
     bool init();
     bool read_frame(VideoFrame *frame);
     bool current_session_active();
+    bool current_frame_valid();
     void shutdown();
 
     bool h264_ready() const { return h264_ready_; }

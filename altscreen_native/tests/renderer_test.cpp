@@ -18,6 +18,7 @@ static bool fail_swap;
 Private111DirectSource::Private111DirectSource(bool) : generation_(7), writer_pid_(42) {}
 Private111DirectSource::~Private111DirectSource() {}
 bool Private111DirectSource::current_session_active() { return true; }
+bool Private111DirectSource::current_frame_valid() { return true; }
 
 static void hmi(const char *view, unsigned epoch) {
     struct timeval tv; assert(gettimeofday(&tv,NULL)==0);

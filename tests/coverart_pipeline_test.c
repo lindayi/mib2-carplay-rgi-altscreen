@@ -105,6 +105,27 @@ hook_result_t bus_send_text(uint16_t type, uint8_t flags, bus_text_builder_t *b)
 
 int main(void)
 {
+    const uint8_t corners[12] = {10,0,0, 0,20,0, 0,0,30, 40,40,40};
+    uint8_t rotated[12];
+    resize_rgb(corners, 2, 2, rotated, 2, 2, 3);
+    assert(rotated[0] == 40 && rotated[5] == 30 && rotated[7] == 20 && rotated[9] == 10);
+    resize_rgb(corners, 2, 2, rotated, 2, 2, 4);
+    assert(rotated[2] == 30 && rotated[3] == 40 && rotated[6] == 10 && rotated[10] == 20);
+    resize_rgb(corners, 2, 2, rotated, 2, 2, 6);
+    assert(rotated[2] == 30 && rotated[3] == 10 && rotated[6] == 40 && rotated[10] == 20);
+    resize_rgb(corners, 2, 2, rotated, 2, 2, 8);
+    assert(rotated[1] == 20 && rotated[3] == 40 && rotated[6] == 10 && rotated[11] == 30);
+    uint8_t checker[48], averaged[12], wide[24], contained[48];
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+            memset(checker + (y * 4 + x) * 3, ((x + y) & 1) ? 255 : 0, 3);
+    resize_rgb(checker, 4, 4, averaged, 2, 2, 1);
+    for (int i = 0; i < 12; i++) assert(averaged[i] == 128);
+    memset(wide, 200, sizeof(wide));
+    resize_rgb_contain(wide, 4, 2, contained, 4, 4, 6);
+    assert(contained[0] == 0 && contained[3] == 200 && contained[42] == 200 && contained[45] == 0);
+    resize_rgb(corners, 2, 2, contained, 4, 4, 1);
+    assert(contained[15] == 8 && contained[16] == 6 && contained[17] == 8);
     FILE *f = fopen("tests/fixtures/coverart/exif-thumbnail.jpg", "rb");
     pthread_t decoder;
     uint8_t png[10000], *rgb;
