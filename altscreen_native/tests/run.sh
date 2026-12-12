@@ -61,6 +61,7 @@ g++ -O1 -g -Wall -Wextra -fsanitize=undefined -ffunction-sections -fdata-section
 ./startup_test 2 1 0
 ./startup_test 3 1 0
 ./startup_test 2 0 1
+EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 ./startup_test 2 0 2
 g++ -O2 -Wall -Wextra "$ROOT/tests/snapshot_test.cpp" -o snapshot_test
 ./snapshot_test
 g++ -O2 -Wall -Wextra -ffunction-sections -fdata-sections -I"$ROOT/hook" \

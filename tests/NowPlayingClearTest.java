@@ -4,8 +4,10 @@ import de.audi.app.terminalmode.SmartphoneManager;
 import de.audi.app.terminalmode.device.TMDevice;
 import de.audi.app.terminalmode.device.TMDeviceID;
 import de.audi.app.terminalmode.events.TrackDataChangedEvent;
+import de.audi.app.terminalmode.events.TrackPlayPositionEvent;
 import de.audi.atip.interapp.combi.bap.audio.CombiBAPServiceTerminalMode;
 import de.audi.atip.interapp.combi.bap.audio.data.CombiBAPCurrentStationInfo;
+import de.audi.atip.interapp.combi.bap.audio.data.PlayPosition;
 import com.luka.carplay.coverart.CoverArt;
 import com.luka.carplay.bus.CarplayBus;
 import de.esolutions.fw.util.commons.job.DispatcherBase;
@@ -54,10 +56,12 @@ public final class NowPlayingClearTest {
             .allocateInstance(TerminalModeBapCombi.class);
         List<String> sent=new ArrayList<String>();
         final CombiBAPCurrentStationInfo[] station={null};
+        final PlayPosition[] position={null};
         field(owner,"bapService").set(owner,Proxy.newProxyInstance(NowPlayingClearTest.class.getClassLoader(),
             new Class[]{CombiBAPServiceTerminalMode.class},(p,m,a)->{
                 sent.add(m.getName());
                 if(m.getName().equals("updateCurrentStation"))station[0]=(CombiBAPCurrentStationInfo)a[0];
+                if(m.getName().equals("updatePlayPosition"))position[0]=(PlayPosition)a[0];
                 return null;
             }));
         field(owner,"context").set(owner,proxy(IContext.class));
@@ -66,6 +70,15 @@ public final class NowPlayingClearTest {
         Object event=nested(owner,"EventListener"),cache=nested(owner,"CachingEventListener");
         field(owner,"eventListener").set(owner,event);field(owner,"cachingEventListener").set(owner,cache);
         field(owner,"audioFocusActive").setBoolean(owner,true);
+        Method play=event.getClass().getDeclaredMethod("updatePlayPosition",TrackPlayPositionEvent.class);
+        play.setAccessible(true);
+        for(int value:new int[]{-1,0,35535,Integer.MAX_VALUE}) {
+            play.invoke(event,new TrackPlayPositionEvent(value,value));
+            check(position[0].getTimePosition().getTimeInSeconds()==65535 &&
+                position[0].getTotalPlayTime().getTimeInSeconds()==65535,"invalid media time was not unknown");
+        }
+        play.invoke(event,new TrackPlayPositionEvent(35534,35534));
+        check(position[0].getTimePosition().getTimeInSeconds()==35534,"last valid media second was rejected");
         field(event,"metadataFromCarPlay").setBoolean(event,true);
         field(event,"currentTitle").set(event,"Synthetic prior track");
         field(cache,"fromCarPlay").setBoolean(cache,true);

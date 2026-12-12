@@ -13,6 +13,7 @@ static pthread_mutex_t order_lock=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t order_condition=PTHREAD_COND_INITIALIZER;
 static pthread_t active_thread;
 static int64_t published_distance,published_eta,published_remaining,published_sample,published_zone;
+static void route(const char *,uint8_t);
 
 static void *publish_active(void *unused) {
     (void)unused;
@@ -23,10 +24,7 @@ static void *publish_active(void *unused) {
         pthread_mutex_lock(&order_lock);attempted=1;
         pthread_cond_signal(&order_condition);pthread_mutex_unlock(&order_lock);
     }
-    rgd_cancel_pending_zero("test active update");
-    rgd_update_t active={0};
-    active.present=RGD_UPD_ROUTE_STATE;active.route_state=1;
-    write_bus_update_partial(&active);
+    route("Live",1);
     if(!blocked) {
         pthread_mutex_lock(&order_lock);attempted=1;
         pthread_cond_signal(&order_condition);pthread_mutex_unlock(&order_lock);
@@ -169,6 +167,12 @@ int main(void) {
     assert(!pthread_join(active_thread,NULL));
     checking_order=0;
     assert(order_count==2 && order[0]==0 && order[1]==1);
+    assert(g_rgd.update_cache.route_state==1);
+    order_count=attempted=0;checking_order=1;
+    rgd_clear_state("clear versus fresh route");
+    assert(!pthread_join(active_thread,NULL));
+    checking_order=0;
+    assert(order_count==2 && order[0]==0 && order[1]==1 && g_rgd.update_cache.route_state==1);
     rgd_update_cache_reset();
     rgd_maneuver_map_reset();
     for (int index = 2; index <= 3; ++index) {
@@ -216,6 +220,7 @@ int main(void) {
     assert(rgd_lane_slot_for_iap_index(5, false) >= 0);
     rgd_maneuver_map_reset();
     assert(rgd_lane_slot_for_iap_index(133, false) < 0);
+    rgd_clear_state("subscription fixture");
     g_rgd.component_valid = true;
     assert(rgd_request_updates() == HOOK_OK);
     assert(queued == 1 && !g_rgd.sent_5200 && !g_rgd.active);

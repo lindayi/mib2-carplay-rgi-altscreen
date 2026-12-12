@@ -3,12 +3,16 @@ package com.luka.carplay.routeguidance;
 import com.luka.carplay.framework.Log;
 import de.audi.atip.interapp.combi.bap.navi.CombiBAPServiceNavi;
 import de.audi.atip.interapp.combi.bap.navi.data.CombiBAPNaviManeuverDescriptor;
+import de.audi.atip.interapp.combi.bap.navi.data.CombiBAPDestinationInfo;
 import java.lang.reflect.*;
 import java.util.ArrayList;
 import java.util.List;
 
 public final class ManeuverPresentationUpdateTest {
     static int hudMain, hudState, distanceWrites, hudBar;
+    static String destination;
+    static boolean failStop;
+    static int arrivalMode=-1;
     static final List<String> order=new ArrayList<String>();
     static final class Renderer extends RendererServer {
         int icon=-1, progress=-1;
@@ -31,6 +35,11 @@ public final class ManeuverPresentationUpdateTest {
         CombiBAPServiceNavi hud=(CombiBAPServiceNavi)Proxy.newProxyInstance(
             ManeuverPresentationUpdateTest.class.getClassLoader(),new Class[]{CombiBAPServiceNavi.class},
             (p,m,a)-> {
+                if(m.getName().equals("updateRGStatus") && failStop && ((Integer)a[0]).intValue()==0)
+                    throw new IllegalStateException("fixture stop failure");
+                if(m.getName().equals("updateDestinationInfo"))
+                    destination=((CombiBAPDestinationInfo)a[0]).getDestination().getPOIDescription();
+                if(m.getName().equals("updateTimeToDestination"))arrivalMode=((Integer)a[0]).intValue();
                 if(m.getName().equals("updateManeuverDescriptor")){
                     hudMain=((CombiBAPNaviManeuverDescriptor[])a[0])[0].mainElement;order.add("descriptor");
                 } else if(m.getName().equals("updateDistanceToNextManeuver")){
@@ -50,8 +59,12 @@ public final class ManeuverPresentationUpdateTest {
         state.routeState=1;state.maneuverCount=0;state.maneuverOrder=new int[]{0};
         state.mType[0]=1;state.mTurnAngle[0]=-90;state.mJunctionType[0]=0;
         state.mVer[0]=1;state.distManeuverM=500;
-        state.dirtyMask=RouteGuidance.State.DIRTY_MANEUVER_LIST|RouteGuidance.State.DIRTY_DIST_MAN;
+        state.destination="Fixture destination";
+        state.dirtyMask=RouteGuidance.State.DIRTY_MANEUVER_LIST|RouteGuidance.State.DIRTY_DIST_MAN
+            |RouteGuidance.State.DIRTY_DESTINATION|RouteGuidance.State.DIRTY_ETA;
         check(bridge.update(state),"valid current maneuver");
+        check("Fixture destination".equals(destination),"destination POI label missing");
+        check(arrivalMode==0,"unknown ETA retained an arrival mode");
         check(renderer.icon==RendererMapper.ICON_TURN && hudMain!=ManeuverMapper.FOLLOW_STREET,
             "optional zero count hid current maneuver");
         check(order.indexOf("descriptor")<order.indexOf("distance") && order.indexOf("distance")<order.indexOf("exit"),
@@ -80,7 +93,8 @@ public final class ManeuverPresentationUpdateTest {
         state.maneuverOrder=new int[0];state.dirtyMask=RouteGuidance.State.DIRTY_MANEUVER_LIST;
         check(bridge.update(state) && hudState==1 && hudMain==ManeuverMapper.FOLLOW_STREET,
             "active route without current list did not follow");
-        bridge.onRouteEnd();
+        failStop=true;bridge.onRouteEnd();
+        check(destination==null || destination.length()==0,"failed stop left the destination label owned");
         System.out.println("Maneuver update: shared HUD/renderer, absent current, optional count and FSG order PASS");
     }
 }

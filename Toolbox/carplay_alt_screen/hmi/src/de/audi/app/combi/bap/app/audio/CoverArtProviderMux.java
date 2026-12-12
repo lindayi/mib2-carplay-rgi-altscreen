@@ -54,17 +54,14 @@ final class CoverArtProviderMux implements IPictureProvider {
     }
 
     public void requestPicture(long entryID) {
-        if (carPlay.hasPicture(entryID)) carPlay.requestPicture(entryID);
-        else stockMedia.requestPicture(entryID);
+        if (!carPlay.respondIfCurrent(entryID, 255)) stockMedia.requestPicture(entryID);
     }
 
     public void requestPicture(long entryID, int sourceType) {
-        /* BAP source 21 is Bluetooth audio, not CarPlay (Apple Link is 37).
-         * Route by the entry-ID mapping we actually own; otherwise preserve the
-         * stock Media provider for every source, including Bluetooth. */
-        if (carPlay.hasPicture(entryID)) {
-            carPlay.requestPicture(entryID, sourceType);
-        } else {
+        /* Preserve the stock compatibility source IDs, but do not let a
+         * colliding picture ID capture requests from other audio sources. */
+        if (!(sourceType == 21 || sourceType == 37 || sourceType == 255 || sourceType == -1)
+                || !carPlay.respondIfCurrent(entryID, sourceType)) {
             stockMedia.requestPicture(entryID, sourceType);
         }
     }

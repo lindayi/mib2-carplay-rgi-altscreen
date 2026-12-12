@@ -557,8 +557,8 @@ public class GatedPhoneService implements CombiBAPServicePhone {
 
     /**
      * Strips formatting characters (spaces, NBSP, parens, hyphens, dots, Unicode
-     * directional marks) from iOS Contacts phone strings so requestUI2("tel:...")
-     * passes a valid RFC 3966 / NSURL tel: URI to dio_manager and iOS.
+     * directional marks) from iOS Contacts phone strings before isDialable
+     * validates the supported numeric subset. Pause/wait syntax is not sent.
      * A handle (a FaceTime address, anything with a letter or '@') is not a
      * number, whatever digits it contains: the result is then empty.
      */

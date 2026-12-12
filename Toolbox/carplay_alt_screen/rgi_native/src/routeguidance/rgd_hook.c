@@ -58,7 +58,7 @@ static uint64_t now_realtime_ms(void) {
 
 /* Protects the debounce fields in g_rgd against the heartbeat tick
  * (rgd_periodic_tick, runs on bus heartbeat thread) racing with the
- * iAP2 callback thread inside rgd_message_handler. The timer also holds it
+ * iAP2 callback thread inside rgd_message_handler. It guards route/slot caches
  * through bus enqueue, so a resumed route cannot overtake its deferred stop.
  * Enqueue does not perform socket I/O or call back into this module. */
 static pthread_mutex_t g_rgd_debounce_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -781,8 +781,12 @@ static void write_bus_maneuver_partial(const rgd_maneuver_t* man) {
      * send 0x5202/0x5204 before 0x5201 on cold start, app switch and reroute,
      * and never re-send cached maneuver indices. */
     unsigned iap_idx = man->index;
+    pthread_mutex_lock(&g_rgd_debounce_lock);
     int slot = rgd_slot_for_iap_index((uint16_t)iap_idx, true);
-    if (slot < 0) return;
+    if (slot < 0) {
+        pthread_mutex_unlock(&g_rgd_debounce_lock);
+        return;
+    }
 
     /* Cache for re-publish on 0x5201 */
     g_rgd.slot_cache[slot] = *man;
@@ -792,6 +796,7 @@ static void write_bus_maneuver_partial(const rgd_maneuver_t* man) {
         g_rgd.slot_origin[slot] = 0; /* Already attributed to this provider. */
         write_bus_snapshot_from_cache(slot, &g_rgd.slot_cache[slot], NULL);
     }
+    pthread_mutex_unlock(&g_rgd_debounce_lock);
 }
 
 /*
@@ -807,6 +812,7 @@ static void write_bus_lane_guidance_partial(const rgd_lane_guidance_t* lane) {
         return;
     }
 
+    pthread_mutex_lock(&g_rgd_debounce_lock);
     int slot = rgd_lane_slot_for_iap_index(lane->lane_guidance_index, true);
     rgd_lane_guidance_t* dst = &g_rgd.lane_cache[slot];
     *dst = *lane;
@@ -823,6 +829,7 @@ static void write_bus_lane_guidance_partial(const rgd_lane_guidance_t* lane) {
         g_rgd.lane_slot_origin[slot] = 0;
         write_bus_snapshot_from_cache(-1, NULL, NULL);
     }
+    pthread_mutex_unlock(&g_rgd_debounce_lock);
 }
 
 static void write_bus_snapshot_from_cache(int extra_slot, const rgd_maneuver_t* extra_man,
@@ -1039,18 +1046,15 @@ void rgd_clear_state(const char* reason) {
     g_rgd.last_5200_ms = 0;
     g_rgd.start_5200_attempts = 0;
     pthread_mutex_unlock(&g_rgd_start_lock);
+    /* Reset and publish together; a new packet or timer must not overtake
+     * this sticky clear and then have its cache erased. */
+    pthread_mutex_lock(&g_rgd_debounce_lock);
     g_rgd.have_update = false;
     g_rgd.last_route_state = 0;
-    /* Disconnect bypasses time-based debounce — emit state=0 immediately
-     * regardless of debounce window, and reset bookkeeping for next session.
-     * Lock guards against concurrent rgd_periodic_tick() (heartbeat thread)
-     * reading these fields. */
-    pthread_mutex_lock(&g_rgd_debounce_lock);
     g_rgd.state_zero_started_ms = 0;
     g_rgd.state_zero_deadline_ms = 0;
     g_rgd.state_zero_from_reroute = false;
     g_rgd.emitted_route_state = 0;
-    pthread_mutex_unlock(&g_rgd_debounce_lock);
     rgd_maneuver_map_reset();
     rgd_update_cache_reset();
 
@@ -1065,6 +1069,7 @@ void rgd_clear_state(const char* reason) {
         if (reason) bus_text_str(b, "disconnect_reason", reason);
         bus_send_text(EVT_RGD_UPDATE, BUS_FLAG_STICKY, b);
     }
+    pthread_mutex_unlock(&g_rgd_debounce_lock);
 
     rgd_update_session_active();
 
@@ -1245,6 +1250,7 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
         /* Never relabel cached maneuvers from one provider as another. The
          * first late source name enriches an unknown source without clearing
          * its data. Explicit empty after a named source is a boundary too. */
+        pthread_mutex_lock(&g_rgd_debounce_lock);
         bool source_changed = (upd.present & RGD_UPD_SOURCE_NAME)
             && (g_rgd.update_cache.present & RGD_UPD_SOURCE_NAME)
             && g_rgd.update_cache.source_name[0] != '\0'
@@ -1259,7 +1265,7 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
                      g_rgd.update_cache.source_name, upd.source_name, keep_staged ? 1 : 0);
             rgd_update_cache_reset();
             rgd_reset_for_source_change(keep_staged);
-            rgd_cancel_pending_zero("source changed");
+            rgd_cancel_pending_zero_locked("source changed", g_rgd.last_route_state);
         }
 
         /*
@@ -1287,7 +1293,6 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
         bool active_evidence = rgd_update_has_active_evidence(&upd);
 
         if (upd.present & RGD_UPD_ROUTE_STATE) {
-            pthread_mutex_lock(&g_rgd_debounce_lock);
             uint8_t prev_state = g_rgd.last_route_state;
             g_rgd.last_route_state = upd.route_state;
 
@@ -1334,16 +1339,13 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
                 }
                 g_rgd.emitted_route_state = upd.route_state;
             }
-            pthread_mutex_unlock(&g_rgd_debounce_lock);
         } else if (active_evidence) {
-            rgd_cancel_pending_zero("active 0x5201");
+            rgd_cancel_pending_zero_locked("active 0x5201", g_rgd.last_route_state);
         } else if (!hard_clear) {
-            pthread_mutex_lock(&g_rgd_debounce_lock);
             if (g_rgd.state_zero_started_ms != 0) {
                 suppress_update = true;
                 LOG_DEBUG(LOG_MODULE, "Route reset pending: suppressing reset-only 0x5201");
             }
-            pthread_mutex_unlock(&g_rgd_debounce_lock);
         }
         if (!suppress_update || source_changed)
             write_bus_update_partial(&upd);
@@ -1362,6 +1364,7 @@ static bool rgd_message_handler(hook_context_t* ctx, const iap2_frame_t* frame) 
                     g_rgd.lane_slot_origin[i] = 0;
             }
         }
+        pthread_mutex_unlock(&g_rgd_debounce_lock);
     }
     else if (frame->msgid == IAP2_MSG_ROUTE_GUIDANCE_MANEUVER) {
 #if RGD_TRACE_RAW_FULL
@@ -1553,15 +1556,9 @@ static void rgd_state_handler(hook_context_t* ctx, int event, void* event_data) 
  * out: Maps can remain in REROUTING for a long time with poor network,
  * and route teardown must then come from hard-clear/disconnect evidence.
  *
- * Cross-thread safety: this runs on the bus timer thread, while
- * the iAP2 handler thread may concurrently be inside rgd_message_handler
- * mutating g_rgd.update_cache via write_bus_update_partial().  We
- * **deliberately do not** go through write_bus_update_partial() here —
- * that path reads/writes g_rgd.update_cache without synchronisation.
- * Instead emit a self-contained minimal bus frame (route_state=0,
- * maneuver_count=0) directly, which is exactly what Java needs to see
- * for "route ended". Keep the debounce lock through its nonblocking enqueue:
- * an accepted active update must not be followed by this older timeout.
+ * Route/slot caches and the sticky snapshot share the debounce lock with
+ * incoming packets. Keep it through nonblocking enqueue: an accepted active
+ * update must not be followed by this older timeout.
  *
  * Idempotent: re-emitting state=0 to a Java side that already saw it
  * is a no-op (Java's RG handler short-circuits identical states). */
@@ -1593,15 +1590,12 @@ void rgd_periodic_tick(void) {
     g_rgd.state_zero_started_ms = 0;
     g_rgd.state_zero_deadline_ms = 0;
     g_rgd.state_zero_from_reroute = false;
-    /* Direct minimal bus frame — bypass update_cache (not synchronized
-     * across threads).  bus_send_text is internally thread-safe. */
-    bus_text_builder_t _b_storage;
-    bus_text_builder_t* b = &_b_storage;
-    uint8_t scratch[128];
-    bus_text_begin_with(b, "routeguidance", scratch, sizeof(scratch));
-    bus_text_int(b, "route_state", 0);
-    bus_text_int(b, "maneuver_count", 0);
-    bus_send_text(EVT_RGD_UPDATE, BUS_FLAG_STICKY, b);
+    rgd_route_cache_reset();
+    rgd_maneuver_map_reset();
+    g_rgd.update_cache.route_state = RGD_STATE_NOT_ACTIVE;
+    g_rgd.update_cache.maneuver_count = 0;
+    g_rgd.update_cache.present |= RGD_UPD_ROUTE_STATE | RGD_UPD_MANEUVER_COUNT;
+    write_bus_snapshot_from_cache(-1, NULL, NULL);
     pthread_mutex_unlock(&g_rgd_debounce_lock);
 
     LOG_INFO(LOG_MODULE, "Route reset timeout: emitting deferred state=0 to Java (elapsed=%llums)",

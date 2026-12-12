@@ -57,6 +57,10 @@ public final class OpsAudioDrawerTest {
         Drawer() { this(true); }
         Drawer(final boolean front) { this(front, null); }
         Drawer(final boolean front, final ListModel actualModel) {
+            this(front, actualModel, null);
+        }
+        Drawer(final boolean front, final ListModel actualModel,
+               final de.audi.atip.hmi.event.EventDispatcher dispatcher) {
             selectedModel = actualModel == null ? gui : actualModel;
             IHMIServiceApp hmi = edge(IHMIServiceApp.class, (name,args) -> {
                 check(name.equals("getListModel") && (Integer)args[0] == 538, "wrong drawer model");
@@ -65,6 +69,13 @@ public final class OpsAudioDrawerTest {
             AudioEnv env = new AudioEnv(edge(IFrameworkAccess.class, (name,args) -> {
                 if (name.equals("getLogChannel")) return PdcResourcePolicyTest.LOG;
                 if (name.equals("getHmiServiceApp")) return hmi;
+                if (name.equals("getHMIService")) return edge(de.audi.atip.hmi.HMIService.class, (n,a) -> {
+                    if (n.equals("getEventDispatcher")) return dispatcher != null ? dispatcher : edge(de.audi.atip.hmi.event.EventDispatcher.class, (event,values) -> {
+                        if (event.equals("isDispatchThread")) return true;
+                        throw new AssertionError("unexpected drawer dispatch " + event);
+                    });
+                    throw new AssertionError("unexpected drawer HMI " + n);
+                });
                 if (name.equals("isFrontMU")) return front;
                 throw new AssertionError("unexpected audio framework " + name);
             }));

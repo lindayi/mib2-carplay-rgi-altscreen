@@ -15,6 +15,7 @@ public final class RouteInfoPresentationTest {
     private static final class Output implements InvocationHandler {
         String position, turnTo, signPost;
         int positionCalls, turnCalls, timeCalls, timeType;
+        long timeValue;
         public Object invoke(Object proxy, Method method, Object[] args) {
             String name = method.getName();
             if (name.equals("updateCurrentPositionInfo")) {
@@ -26,6 +27,7 @@ public final class RouteInfoPresentationTest {
                 turnCalls++;
             } else if (name.equals("updateTimeToDestination")) {
                 timeType = ((Integer) args[0]).intValue();
+                timeValue = ((Long) args[2]).longValue();
                 timeCalls++;
             } else {
                 throw new AssertionError("Unexpected BAP write: " + name);
@@ -80,7 +82,8 @@ public final class RouteInfoPresentationTest {
         equal("TurnTo stays empty", "", output.turnTo);
         equal("SignPost stays empty", "", output.signPost);
         equal("native ETA is republished", Integer.valueOf(1), Integer.valueOf(output.timeCalls));
-        equal("native ETA never switches to duration", Integer.valueOf(1), Integer.valueOf(output.timeType));
+        equal("native time is unknown or absolute, never duration",
+            Integer.valueOf(output.timeValue < 0 ? 0 : 1), Integer.valueOf(output.timeType));
         check("position never empty during RGI", output.position.length() > 0);
         check("UTF-8 wire budget", output.position.getBytes("UTF-8").length <= 96);
         check("no synthetic arrow", output.position.indexOf('\u2191') < 0);

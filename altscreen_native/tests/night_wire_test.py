@@ -157,3 +157,73 @@ subprocess.run(["cc", "-std=gnu99", "-O1", "-g", "-fsanitize=address,undefined",
                 "-I" + str(root / "hook"), str(path), str(root / "hook/ui_session.c"),
                 "-o", str(exe)], check=True)
 subprocess.run([str(exe)], check=True)
+
+# Keep the worker's actual priority/dispatch blocks and real result handler.
+native = (root / "hook/p1404_cockpit_native.c").read_text()
+start = native.index("            if (slot->processing_live && slot->ui_event_state == 2 && slot->preconfig_rewritten &&")
+selection = native[start:native.index("\n        }\n        native_unlock();", start)]
+start = native.index("        if (event_kind == ALT111_EVENT_NIGHT_MODE) {")
+dispatch = native[start:native.index("        } else if (event_kind == ALT111_EVENT_UPDATE_VIEW_AREA)", start)] + "        }\n"
+start = native.index("        route_ready = live &&")
+readiness = native[start:native.index(";", start) + 1]
+worker = r'''
+#include <assert.h>
+#include "p1404_cockpit_native.c"
+static unsigned sends;
+static int submit_error;
+static uint32_t sent_ticket;
+static void *receiver=(void *)0x11,*stream=(void *)0x22;
+void altscreen_log(const char *fmt,...) { (void)fmt; }
+int alt_send_cluster_night(void *r,void *s,uint32_t generation,uint32_t ticket,int mode) {
+    assert(r==receiver && s==stream && generation==7 && ticket && (mode==0 || mode==1));
+    ++sends;sent_ticket=ticket;return submit_error;
+}
+static int drive(uint64_t now,int night_mode,int live) {
+    struct native_slot *slot=&g_native[0];
+    uint32_t generation=7,night_seq=0,view_area_command_seq=0,view_area_send_seq=0;
+    int event_kind=0,send_rc=0,view_area_send_index=-1,route_ready;
+''' + readiness + "\n" + selection + "\n" + dispatch + r'''
+    (void)view_area_send_seq;(void)view_area_send_index;return event_kind;
+}
+int main(void) {
+    struct native_slot *slot=&g_native[0];
+    memset(slot,0,sizeof(*slot));
+    slot->receiver=receiver;slot->stream=stream;slot->generation=7;
+    slot->processing_live=1;slot->ui_event_state=2;slot->preconfig_rewritten=1;
+    slot->config_ok=1;slot->config_width=1440;slot->config_height=542;
+    slot->keyframe_event_state=2;slot->view_area_applied=slot->view_area_target=0;
+    assert(!drive(10,1,0) && !sends);
+    assert(!drive(10,-1,1) && !sends);
+    assert(drive(10,1,1)==ALT111_EVENT_NIGHT_MODE && sends==1);
+    uint32_t first=sent_ticket;
+    assert(!drive(11,1,1) && sends==1);
+    p1404_cockpit_native_event_result(receiver,stream,8,ALT111_EVENT_NIGHT_MODE,first,1,0,1);
+    assert(slot->night.inflight==first);
+    p1404_cockpit_native_event_result(receiver,stream,7,ALT111_EVENT_NIGHT_MODE,first+1,1,0,1);
+    assert(slot->night.inflight==first);
+    p1404_cockpit_native_event_result(receiver,stream,7,ALT111_EVENT_NIGHT_MODE,first,1,0,1);
+    assert(slot->night.acknowledged && !slot->night.inflight && !drive(12,1,1));
+    assert(drive(13,0,1)==ALT111_EVENT_NIGHT_MODE && sends==2);
+    uint32_t second=sent_ticket;
+    assert(!drive(14,1,1) && sends==2);
+    p1404_cockpit_native_event_result(receiver,stream,7,ALT111_EVENT_NIGHT_MODE,second,0,0,1);
+    assert(!slot->night.acknowledged && !slot->night.inflight);
+    submit_error=-1;
+    assert(drive(15,1,1)==ALT111_EVENT_NIGHT_MODE && sends==3 && !slot->night.inflight);
+    assert(drive(17,1,1)==ALT111_EVENT_NIGHT_MODE && sends==4 && !slot->night.inflight);
+    assert(drive(19,1,1)==ALT111_EVENT_NIGHT_MODE && sends==5 && !slot->night.inflight);
+    assert(!drive(30,1,1) && sends==5 && slot->night.attempts==3);
+    slot->generation=8;
+    p1404_cockpit_native_event_result(receiver,stream,7,ALT111_EVENT_NIGHT_MODE,sent_ticket,1,0,1);
+    assert(!slot->night.acknowledged);
+    puts("NATIVE_NIGHT_WORKER=PASS selection, readiness, coalescing, stale results and bounded submit failures");
+}
+'''
+path = out / "night_worker.fixture.c"
+path.write_text(worker)
+exe = out / "night_worker_test"
+subprocess.run(["cc", "-D_GNU_SOURCE", "-std=gnu99", "-O1", "-g",
+                "-fsanitize=address,undefined", "-ffunction-sections", "-fdata-sections",
+                "-I" + str(root / "hook"), str(path), "-Wl,--gc-sections", "-ldl", "-pthread",
+                "-o", str(exe)], check=True)
+subprocess.run([str(exe)], check=True)

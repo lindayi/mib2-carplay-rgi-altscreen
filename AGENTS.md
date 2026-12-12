@@ -72,7 +72,8 @@ Do not turn this into a raw conversation log or store credentials/private captur
   local feature hooks separate; never reintroduce a competing actor or writer.
 - Preserve 80/Audi-map, 81/video, 82/video-refresh roles in the upstream state
   machine. Reject old-generation readback/failures; acknowledge only the current
-  verified target and renderer ticket. Return cluster rate to 30 after release.
+  verified target and renderer ticket. Return cluster rate to 30 after release
+  only on the MOST-encoder branch; `sysConst(541)==2` keeps stock rate handling.
   The upstream refresh-table hook is called before MU1316 DSI declaration.
 - Upstream observer diagnostics follow session-verified Verbose logging. Their
   `/ramdisk/carplay_upstream_*` snapshots are diagnostics, not native ownership
@@ -368,9 +369,9 @@ Earlier JSON reports are historical, not necessarily the current build.
   adapter/iOS versions are not established; no new failure export is available.
 - Retained vehicle logs show `sysConst(541)=2`; exact stock MU1316
   `CombiMapController` bypasses `updateFrameRate` on that branch. Luka's new
-  `e085d2da` does the same. Our controller still writes 0/30: prioritize the
-  conditional port rather than treating the earlier unconditional 30 rule as
-  stock behavior. No encoder deadlock is yet proven for this owner's failure.
+  `e085d2da` does the same. The investigation found our controller still writing
+  0/30; the candidate below ports the condition. The earlier unconditional 30
+  rule was not stock behavior. No encoder deadlock is proven for this failure.
 - Production mirror main-loop host probe confirms the late-attach gate consumes
   two fresh frames, then the startup loop waits for another two. A quiet
   two-frame burst never reaches display creation; four reaches the fixture's
@@ -397,6 +398,38 @@ Earlier JSON reports are historical, not necessarily the current build.
   Preserve stock media's early/same-CRC art replay; passive cards still await a
   fresh receipt after track replacement. Blink replays use the displayed explicit
   phase, not the next tick's flag or ordinary fill mode.
+- The December 12 follow-up ports compatible Luka fixes from `a76f4693`, not its
+  new audio/input/wireless/preview stack. Route/slot caches and final sticky
+  publication now share the debounce lock across packet, timeout and disconnect
+  paths. Keep transport enqueue nonblocking and avoid nesting the start lock
+  inside that cache lock.
+- Phone-list fragments use bounded coalescing on the existing framework tick,
+  alongside subscription retry. Do not install a competing bus timer. Native
+  phone text is scalar-safe and bounded to 128 bytes; keep builder capacity
+  consistent. Call-state ownership remains with the existing Java/DSI path.
+- PDC timeout/disconnect cleanup and APS drawer model writes use the HMI event
+  thread. Recheck show generation and CarPlay state when queued work runs.
+  The existing resident monitor retries failed HMI submissions after disconnect;
+  never fall back to worker widget writes or add a second retry thread.
+  Run those UI retries outside `RGI_LOCK`; waiting for a PDC callback must not
+  block the lifecycle actor from reaching its own generation-checked cleanup.
+  Start that same monitor with the always-on transport, not only phone activation,
+  so stock drawer retries also work before the first session and with Master Off.
+  Serialize monitor creation with the publication lock. Coalesced cleanup keeps
+  timeout and disconnect reasons independently; reconnect cannot erase an
+  unconfirmed-show timeout in the same generation.
+  Drawer dispatch uses its Audio framework, not an active CarPlay session.
+  Exact MU1316 stock identifies `dialNumber` arguments as number then name;
+  retain the listener-to-worker regression and stock emergency pass-through.
+- Cover-art request ownership uses active CarPlay plus TerminalMode audio focus,
+  including wildcard and one-argument requests for shared list reference zero.
+  Keep explicit empty/reset handling separate from stock-media cached-art replay.
+  Exit-info previews use the same scalar-safe UTF-8 copier as other route text.
+- Native-to-Java fixtures exercise the real snapshot listing and slot writer,
+  including empty heads and same-version withdrawals. Native theme fixtures
+  extract the worker's actual selection/dispatch blocks and use its real result
+  handler; the post-init retirement fixture uses host GLES with no first swap.
+  These are host contracts, not QNX/iOS or M2 Pro vehicle confirmation.
 
 ### Centered-panel and four-mascot trial: 2026-09-29
 

@@ -124,6 +124,41 @@ the remaining replaced files for manual review.
 
 ## Updating the baseline
 
+### 2026-12-12 compatible Luka correctness ports
+
+The owner approved the applicable fixes from Luka main
+`a76f46935a3047b9b3c1928cd58731a80218fbf7`. Allemon `396ae65f` and
+yuedizhibo `bab2b658` are unchanged. This is a selected source port; the
+yuedizhibo baseline pin, settings schema and installer remain unchanged.
+
+| Upstream change | Local integration |
+| --- | --- |
+| `c4559ec5`, `11eebae4`, `6552c59c` route/cache fixes | Serialize route/slot updates, disconnect and the final sticky snapshot under the existing debounce lock. A timed-out stop clears cached route fields as well as notifying Java. Preserve local timezone, duration receipt, provider binding and generation rules. |
+| `c4559ec5`, `6552c59c` text fixes | Use scalar-safe UTF-8 clipping in route parsing and newline expansion, including exit-info previews. Phone control characters become spaces instead of cutting off the rest of a label. |
+| Split phone lists and larger text | Coalesce count/entry fragments with the upstream bounded pending window. The existing framework tick handles expiry and subscription retry; no second timer registry is added. Keep the Java/DSI call-state owner and stock emergency/service actions. Native text capacity is 128 bytes with a matching larger list builder. |
+| `6a044c85`, `6552c59c` parking HMI dispatch | Queue timeout/disconnect screen restoration and APS drawer writes on Audi's HMI event thread. Reject old generations and obsolete drawer instances. The existing resident monitor retries failed submissions, including after disconnect; never fall back to worker-side widget writes. The drawer uses its own Audio framework, including outside CarPlay. |
+| `4a4e6abd`, `7a3856cd` BAP corrections | Publish the destination POI label, clear it during teardown, use the unknown mode for absent arrival time and bound media times. Use the upstream single-picture provider, with active/focus guards on both request overloads and explicit empty/reset handling. Keep stock-media cache replay and the separate passive-card receipt contract. |
+| `6962e79b` artwork/renderer fixes | Add supported EXIF rotations and filtered resizing. Clean up failed FXAA allocation and keep flag material/program ordering correct. No plane geometry, overlay owner or asset pack changes. |
+
+Regression coverage now includes the production native snapshot listing into
+Java: reserved empty heads, same-version field withdrawal, empty records and
+head-distance clearing. It also covers real HMI events, name-only listener/worker
+dialing, source-extracted night-worker selection/dispatch with the production
+result handler, advertised theme properties, and a producer retiring after real
+host GLES initialization but before the first swap.
+
+The one resident monitor starts with the always-on transport. Its UI retries
+also cover cold boot without CarPlay and Master Off; it does not start CarPlay
+features in those states. Timeout and disconnect cleanup remain independent
+when coalesced, so a reconnect cannot discard an expired, unconfirmed OPS show.
+
+Hidden preview/timing, FctID 19/20 presentation changes, AppLinks, Waze,
+destination sharing, native wireless and audio/amp work remain separate feature
+decisions. The new native call-state pipeline is not layered over our existing
+DSI call owner. Upstream's warm-reconnect shortcut `c78ec2e1` was withdrawn by
+`6552c59c`; the final net decoder change is logging only and is not ported as an
+M2 Pro fix. Host checks do not establish parked-vehicle behavior.
+
 ### 2026-12-09 upstream assessment and M2 Pro startup
 
 Initial comparison against local `dd4531c3` and the October runtime package
@@ -161,8 +196,10 @@ Vehicle checks must include direct navigation-app switches and day/night changes
 after leaving and returning to main-screen CarPlay. Maneuver/lane packets do not
 identify their provider; records published with the current route are not carried
 into another provider's route. Interleaved app-switch packet order remains
-unverified. Night caching requires a registered, non-closing receiver, and sends
-retain the existing main-video readiness fence. Stock call timing before
+unverified. Live night updates require the newest registered, non-closing
+receiver. A car-wide property seed can initialize the theme before a receiver
+exists; it cannot overwrite that receiver's live value. Sends retain the
+existing main-video readiness fence. Stock call timing before
 registration or during Main110 retirement also remains unverified.
 
 Native wireless, audio processing, cursor/console controls, geometry/GEM variants,

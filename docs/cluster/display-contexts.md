@@ -74,8 +74,11 @@ declared context. G24 clusters have no such composition and the feature is disab
 
 ## ⚙️ The switch worker (single serialized writer)
 
-`ScreenModule` runs **one** persistent worker - the sole caller of `switchContext` / `setUpdateRate`,
-so two switches can never race:
+`ClusterStateController` runs **one** persistent worker; `ScreenModule` is its
+worker-free feature facade. The controller is the sole context/rate writer.
+Rate writes apply only to the MOST-encoder branch. On `sysConst(541)==2`, as
+reported by this Q5, it leaves the stock rate untouched. Unknown or failed
+system-constant reads retain the legacy rate path shown below:
 
 ```mermaid
 stateDiagram-v2

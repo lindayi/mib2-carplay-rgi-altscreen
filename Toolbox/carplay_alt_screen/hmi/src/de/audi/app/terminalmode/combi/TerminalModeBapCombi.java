@@ -377,7 +377,9 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
         }
 
         public void updatePlayPosition(TrackPlayPositionEvent trackplaypositionevent) {
-            if (trackplaypositionevent.getTotalTimeOfTrack() == 0) {
+            int total = trackplaypositionevent.getTotalTimeOfTrack();
+            int position = trackplaypositionevent.getPlayTime();
+            if (total <= 0 || position < 0 || total > 35534 || position > 35534) {
                 this.this$0
                     .bapService
                     .updatePlayPosition(

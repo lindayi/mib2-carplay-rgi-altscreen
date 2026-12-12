@@ -11,6 +11,8 @@ static bool inject_fail;
 static bus_handler_t handler;
 static hook_inject_completion_fn completed;
 static uint64_t completion_epoch;
+static unsigned list_publications;
+static int published_recents;
 
 hook_result_t hook_inject_message(uint16_t msgid, const uint8_t* payload, size_t len) {
     if (inject_fail) return HOOK_ERR_PARAM;
@@ -35,12 +37,16 @@ void bus_off(uint16_t type) { assert(type == CMD_TEL); handler = NULL; }
 hook_result_t bus_text_begin_heap(bus_text_builder_t* b, const char* name, uint32_t cap) {
     (void)name; memset(b, 0, sizeof(*b)); b->cap = cap; return HOOK_OK;
 }
-void bus_text_int(bus_text_builder_t* b, const char* key, int64_t n) { (void)b;(void)key;(void)n; }
+void bus_text_int(bus_text_builder_t* b, const char* key, int64_t n) {
+    (void)b;
+    if (!strcmp(key, "r.n")) published_recents = (int)n;
+}
 void bus_text_uint(bus_text_builder_t* b, const char* key, uint64_t n) { (void)b;(void)key;(void)n; }
 void bus_text_str(bus_text_builder_t* b, const char* key, const char* n) { (void)b;(void)key;(void)n; }
 void bus_text_bool(bus_text_builder_t* b, const char* key, bool n) { (void)b;(void)key;(void)n; }
 hook_result_t bus_send_text(uint16_t type, uint8_t flags, bus_text_builder_t* b) {
     (void)b; assert(type == EVT_TEL_LISTS || type == EVT_TEL_COMM);
+    if (type == EVT_TEL_LISTS) ++list_publications;
     assert(flags == BUS_FLAG_STICKY); return HOOK_OK;
 }
 
@@ -72,7 +78,7 @@ static void parsers(void) {
     n += iap2_build_tlv(p+n, sizeof(p)-n, 1, entry, e);
     assert(tel_parse_list_update(p, n, &lists));
     assert(lists.recents.count == 2 && lists.recents.n == 1);
-    assert(!strcmp(lists.recents.e[0].b, "Name"));
+    assert(!strcmp(lists.recents.e[0].b, "Name injected:i:9"));
     tel_merge_lists(&last, &lists);
     assert(last.recents.n == 2 && !strcmp(last.recents.e[1].a, "123"));
     /* A count starts a replacement snapshot, not a resize exposing old entries. */
@@ -110,6 +116,45 @@ static void parsers(void) {
     assert(tel_build_start_list_updates(p, n-1, 20, 20) == 0);
 }
 
+static void fragmented_lists(void) {
+    publish_lists(NULL);
+    unsigned before = list_publications;
+    tel_lists_t part = {0};
+    part.recents.count_set = true;
+    part.recents.count = 2;
+    publish_lists(&part);
+    assert(list_publications == before);
+    part.recents.count_set = false;
+    part.recents.n = 1;
+    part.recents.e[0].index = 1;
+    strcpy(part.recents.e[0].a, "222");
+    publish_lists(&part);
+    assert(list_publications == before);
+    part.recents.e[0].index = 0;
+    strcpy(part.recents.e[0].a, "111");
+    publish_lists(&part);
+    assert(list_publications == before + 1 && published_recents == 2);
+    assert(!strcmp(tel_last.recents.e[0].a, "111") && !strcmp(tel_last.recents.e[1].a, "222"));
+    memset(&part, 0, sizeof(part));
+    part.recents.count_set = true;
+    part.recents.count = 2;
+    publish_lists(&part);
+    assert(list_publications == before + 1);
+    tel_pending_recents.deadline_ms = 1;
+    tel_module_def.on_tick();
+    assert(list_publications == before + 2);
+    tel_module_def.on_tick();
+    assert(list_publications == before + 2);
+    publish_lists(&part);
+    publish_lists(NULL);
+    before = list_publications;
+    tel_module_def.on_tick();
+    assert(list_publications == before && published_recents == 0);
+    part.recents.count = 0;
+    publish_lists(&part);
+    assert(list_publications == before + 1 && !tel_pending_recents.active);
+}
+
 int main(void) {
     hook_context_t ctx;
     iap2_frame_t frame;
@@ -117,6 +162,7 @@ int main(void) {
     unsigned before;
     memset(&ctx, 0, sizeof(ctx)); memset(&frame, 0, sizeof(frame));
     parsers();
+    fragmented_lists();
     tel_module_def.on_init();
     assert(handler);
     handler(CMD_TEL, 0, cmd, 2, NULL);

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Real C TLV parser, cache reset and slot/text writer -> Java -> stock BAP sender.
 
-Extract source functions verbatim for the host: only time, slot assignment and
-linked-lane lookup are fixtures. Does not emulate QNX services or HUD hardware.
+Extract source functions verbatim for the host; clock and bus sink are fixtures.
+Does not emulate QNX services or HUD hardware.
 Run after scripts/build_java.sh; generated sources/frames stay under build/.
 """
 from pathlib import Path
@@ -15,7 +15,7 @@ BUILD.mkdir(parents=True, exist_ok=True)
 hook = (ROOT / 'Toolbox/carplay_alt_screen/rgi_native/src/routeguidance/rgd_hook.c').read_text()
 bus = (ROOT / 'Toolbox/carplay_alt_screen/rgi_native/src/framework/bus.c').read_text()
 slot_start = hook.index('static void write_slot_data_keys(bus_text_builder_t* b, unsigned idx, const rgd_maneuver_t* man) {')
-slot_writer = hook[slot_start:hook.index('\nstatic void write_lane_data_keys(', slot_start)]
+slot_writer = hook[slot_start:hook.index('\nstatic void write_bus_maneuver_partial(', slot_start)]
 text_writer = bus[bus.index('static void bt_append(bus_text_builder_t* b,'):bus.index('\nvoid bus_text_bool(')]
 native_state = hook[hook.index('static struct {'):hook.index('/* Forward declarations */')]
 reset_start = hook.index('static void rgd_maneuver_map_reset(void) {')
@@ -26,34 +26,35 @@ merge_start = hook.index('static void rgd_update_cache_merge(')
 merge = hook[merge_start:reset_start]
 partial_start = hook.index('static void write_bus_update_partial(const rgd_update_t* upd) {')
 partial = hook[partial_start:hook.index('\n/*', partial_start)]
-drop_start = hook.index('static void rgd_drop_passed_lane_events(uint16_t active) {')
-drop_passed = hook[drop_start:hook.index('\nstatic void rgd_update_session_active(', drop_start)]
-clock_start = hook.index('    bus_text_uint(b, "route_generation", g_rgd.route_generation);',
-                        hook.index('static void write_bus_snapshot_from_cache(int extra_slot, const rgd_maneuver_t* extra_man,\n'))
-clock_fields = hook[clock_start:hook.index('    int listed_slots[', clock_start)]
+map_start = hook.index('static bool rgd_is_active_index(')
+mapping = hook[map_start:hook.index('\nstatic void rgd_update_session_active(', map_start)]
+snapshot_start = hook.index('static void write_bus_snapshot_from_cache(int extra_slot, const rgd_maneuver_t* extra_man,\n', slot_start)
+snapshot = hook[snapshot_start:hook.index('\nvoid rgd_clear_state(', snapshot_start)]
 c = r'''
 #include "routeguidance/rgd_tlv.h"
 #include "framework/bus.h"
+#include "framework/logging.h"
 #include <assert.h>
+DEFINE_LOG_MODULE(RGD_CONTRACT);
 static uint64_t now_monotonic_ms(void) { return 100; }
 static uint64_t now_realtime_ms(void) { return 100000; }
-'''+native_state+'\n'+reset+r'''
-static int rgd_lane_slot_for_iap_index(uint16_t idx, bool create) { (void)idx; (void)create; return -1; }
-'''+text_writer+'\n'+slot_writer+'\n'+write_mask+'\n'+merge+r'''
+'''+native_state+'\n'+reset+'\n'+mapping+'\n'+text_writer+'\n'+slot_writer+'\n'+write_mask+'\n'+merge+r'''
 static const char *clock_output;
-static void write_bus_snapshot_from_cache(int slot,const rgd_maneuver_t *man,const rgd_update_t *current) {
-    (void)slot;(void)man;(void)current;
-    const rgd_update_t *upd=&g_rgd.update_cache;
-    uint64_t present=upd->present&RGD_UPD_WRITE_MASK;
-    uint8_t text[8192];bus_text_builder_t storage={text,sizeof(text),0,false,false},*b=&storage;
-'''+clock_fields+r'''
+hook_result_t bus_text_begin_heap(bus_text_builder_t *b,const char *name,uint32_t capacity) {
+    (void)name;memset(b,0,sizeof(*b));b->buf=malloc(capacity);assert(b->buf);
+    b->cap=capacity;b->own_buf=true;return HOOK_OK;
+}
+hook_result_t bus_send_text(uint16_t type,uint8_t flags,bus_text_builder_t *b) {
+    assert(type==EVT_RGD_UPDATE && flags==BUS_FLAG_STICKY);
     assert(!b->overflow);
     if(clock_output) {
         FILE *f=fopen(clock_output,"wb");assert(f);
-        assert(fwrite(text,1,b->len,f)==b->len);assert(!fclose(f));
+        assert(fwrite(b->buf,1,b->len,f)==b->len);assert(!fclose(f));
     }
+    if(b->own_buf)free(b->buf);
+    return HOOK_OK;
 }
-'''+drop_passed+'\n'+partial+r'''
+'''+snapshot+'\n'+partial+r'''
 static size_t field(uint8_t *buf,size_t off,uint16_t key,const uint8_t *value,size_t size) {
     write_be16(buf+off,size+4);write_be16(buf+off+2,key);
     if(size)memcpy(buf+off+4,value,size);return off+size+4;
@@ -107,6 +108,35 @@ static void clock_sample(const char *directory,const char *name,int offset,int m
     snprintf(path,sizeof(path),"%s/clock-%s.txt",directory,name);clock_output=path;
     write_bus_update_partial(&update);clock_output=NULL;
 }
+static void snapshot_sample(const char *directory,const char *name) {
+    char path[1024];snprintf(path,sizeof(path),"%s/%s.txt",directory,name);
+    clock_output=path;write_bus_snapshot_from_cache(-1,NULL,NULL);clock_output=NULL;
+}
+static void snapshot_contract(const char *directory) {
+    memset(&g_rgd.update_cache,0,sizeof(g_rgd.update_cache));rgd_maneuver_map_reset();
+    rgd_update_t u={0};u.present=RGD_UPD_ROUTE_STATE|RGD_UPD_MANEUVER_LIST;
+    u.route_state=1;u.maneuver_list_count=2;u.maneuver_list[0]=10;u.maneuver_list[1]=20;
+    write_bus_update_partial(&u);
+    int head=rgd_slot_for_iap_index(10,false),later=rgd_slot_for_iap_index(20,false);
+    assert(head>=0 && later>=0 && head!=later);
+    g_rgd.slot_cache[later].present=RGD_MAN_TYPE;g_rgd.slot_cache[later].maneuver_type=2;
+    snapshot_sample(directory,"reserved-head");
+    rgd_maneuver_t *m=&g_rgd.slot_cache[head];
+    m->present=RGD_MAN_TYPE|RGD_MAN_AFTER_ROAD|RGD_MAN_DISTANCE_BETWEEN;
+    m->maneuver_type=1;m->distance_between=1200;strcpy(m->after_road_name,"Transient road");
+    snapshot_sample(directory,"same-slot-full");
+    m->present=RGD_MAN_TYPE;
+    snapshot_sample(directory,"same-slot-withdrawn");
+    m->present=0;
+    snapshot_sample(directory,"same-slot-empty");
+    u.present=RGD_UPD_DIST_TO_MANEUVER;u.dist_to_maneuver=99;
+    write_bus_update_partial(&u);snapshot_sample(directory,"head-distance");
+    u.present=RGD_UPD_MANEUVER_LIST;u.maneuver_list_count=1;u.maneuver_list[0]=20;
+    write_bus_update_partial(&u);snapshot_sample(directory,"head-replaced");
+    g_rgd.update_cache.present|=RGD_UPD_SOURCE_NAME;
+    strcpy(g_rgd.update_cache.source_name,"Fixture source");snapshot_sample(directory,"named-source");
+    g_rgd.update_cache.present&=~RGD_UPD_SOURCE_NAME;snapshot_sample(directory,"unknown-source");
+}
 int main(int argc,char **argv) {
     assert(argc==6);
     rgd_maneuver_map_reset();assert(g_rgd.route_generation==100);
@@ -136,6 +166,7 @@ int main(int argc,char **argv) {
     assert(!(g_rgd.update_cache.present&RGD_UPD_DEST_TIMEZONE));
     travel_sample(argv[5],0);
     travel_sample(argv[5],1);
+    snapshot_contract(argv[5]);
     return 0;
 }
 '''
@@ -179,6 +210,30 @@ public class NativeInputProbe {
                 || state(reset).mAfterRoad[0]!=null || state(reset).mJunctionAngles[0]!=null)
             throw new AssertionError("native reset generation not received");
         String directory=Paths.get(args[0]).getParent().toString();
+        RouteGuidance snapshot=new RouteGuidance();
+        parse(snapshot,directory+"/reserved-head.txt");
+        RouteGuidance.State current=state(snapshot);
+        if(current.maneuverOrder.length!=2 || current.mType[current.maneuverOrder[0]]!=-1
+                || current.mType[current.maneuverOrder[1]]!=2)
+            throw new AssertionError("native listing skipped or fabricated the reserved head");
+        parse(snapshot,directory+"/same-slot-full.txt");
+        int slot=current.maneuverOrder[0],version=current.mVer[slot];
+        if(!"Transient road".equals(current.mAfterRoad[slot]) || current.mDistance[slot]!=1200)
+            throw new AssertionError("native complete slot missing fields");
+        parse(snapshot,directory+"/same-slot-withdrawn.txt");
+        if(current.mVer[slot]!=version || current.mAfterRoad[slot]!=null || current.mDistance[slot]!=-1)
+            throw new AssertionError("same-version full record retained absent fields");
+        parse(snapshot,directory+"/same-slot-empty.txt");
+        if(current.mVer[slot]!=version || current.mType[slot]!=-1)
+            throw new AssertionError("empty native full record retained the old turn");
+        parse(snapshot,directory+"/head-distance.txt");
+        if(current.distManeuverM!=99)throw new AssertionError("distance sample lost");
+        parse(snapshot,directory+"/head-replaced.txt");
+        if(current.distManeuverM!=-1)throw new AssertionError("new native head retained old distance");
+        byte[] unknownSource=Files.readAllBytes(Paths.get(directory,"unknown-source.txt"));
+        CarplayBus.Data sourceData=CarplayBus.parseText(unknownSource,unknownSource.length);
+        if(!sourceData.has("source_name") || sourceData.str("source_name").length()!=0)
+            throw new AssertionError("unknown native source was not explicitly cleared on the Java bus");
         RouteGuidance travel=new RouteGuidance();
         parse(travel,directory+"/travel-0.txt");
         RouteGuidance.State t=state(travel);
@@ -193,7 +248,7 @@ public class NativeInputProbe {
         parse(travel,directory+"/travel-1.txt");
         if(t.timeRemainingSeconds!=-1 || t.distDestM!=-1 || t.etaSeconds!=-1)
             throw new AssertionError("destination-only native snapshot restored old travel data");
-        System.out.println("Native RGI contract: source sentinel, slot replacement, same-clock route reset and identical clean HUD descriptors PASS");
+        System.out.println("Native RGI contract: reserved head, same-version withdrawal, head distance/source clear, route reset and clean HUD descriptors PASS");
     }
 }
 '''

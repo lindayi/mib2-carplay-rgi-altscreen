@@ -31,6 +31,13 @@ static cf_obj string(const char *s, int n) {
 static cf_obj number(const void *p, int64_t n) {
     (void)p; struct object *o = obj(2); o->number = n; return o;
 }
+static cf_typeid object_type(const void *p) { return ((const struct object *)p)->kind; }
+static cf_typeid number_type(void) { return 2; }
+static int read_number(cf_obj p, int type, void *out) {
+    assert(type == CF_NUMBER_SINT64);
+    *(int64_t *)out = ((struct object *)p)->number;
+    return 1;
+}
 static cf_obj dictionary(cf_obj a, unsigned b, const void *c, const void *d, const void *e) {
     (void)a;(void)b;(void)c;(void)d;(void)e; return obj(3);
 }
@@ -72,6 +79,8 @@ static int send_mode, live=1;
 static char types[32][32], urls[32][512];
 static void (*held_callback)(int,void *,void *);
 static void *held_context;
+static int yes_token, no_token;
+static void *yes_value=&yes_token,*no_value=&no_token;
 static int send_command(void *r, void *p, void (*cb)(int,void *,void *), void *ctx) {
     struct object *o=p, *params=get(o,"params");
     unsigned i=__sync_fetch_and_add(&sends,0);
@@ -97,6 +106,8 @@ static int send_command(void *r, void *p, void (*cb)(int,void *,void *), void *c
     return 0;
 }
 void *p1404_stock_symbol_named(const char *name) {
+    if (!strcmp(name,"kCFBooleanTrue")) return &yes_value;
+    if (!strcmp(name,"kCFBooleanFalse")) return &no_value;
     assert(!strcmp(name,"AirPlayReceiverSessionSendCommand"));return send_command;
 }
 int alt_airplay_retain_object(void *p) { assert(p); __sync_add_and_fetch(&retained,1);return 1; }
@@ -157,6 +168,13 @@ int main(void) {
     const char *right="maps:/car/instrumentcluster?maneuverLayout=trailing&showSpeedLimit=no";
     cf_dict_create_mutable=dictionary;cf_array_create_mutable=array;
     cf_str_new=string;cf_num_new=number;cf_dict_set=set;cf_array_append=append;cf_release=release;cf_array_count=count;
+    cf_get_typeid=object_type;cf_number_typeid=number_type;cf_num_get=read_number;
+    {
+        cf_obj seed=number(NULL,1);
+        note_cluster_night(no_value);assert(alt_cluster_night_mode()==0);
+        note_cluster_night(seed);release(seed);
+        assert(alt_cluster_night_mode()==1);
+    }
     display.uuid="cluster";display.width_pixels=1440;display.height_pixels=542;display.stream_type=111;
     unsetenv("ALTSCREEN_PHONE_PROFILE"); assert(alt_build_cluster_display()==NULL);
     setenv("ALTSCREEN_PHONE_PROFILE","invalid",1);assert(alt_build_cluster_display()==NULL);
@@ -170,6 +188,7 @@ int main(void) {
         setenv("ALTSCREEN_PHONE_PROFILE",i ? "card":"map",1);
         hmi(epoch,"SMALL");
         info=alt_build_cluster_display();assert(info);
+        assert(get(info,"nightMode")->number==1);
         assert(get(info,"properties")->count==2);
         assert(!strcmp(get(info,"properties")->values[0]->text,"Instrument Cluster"));
         assert(!strcmp(get(info,"properties")->values[1]->text,"showsInstruments"));
@@ -184,6 +203,14 @@ int main(void) {
         release(info);
         hmi(epoch,"FULL");info=alt_build_cluster_display();
         assert(get(info,"initialViewArea")->number==0);release(info);
+    }
+    {
+        cf_obj seed=number(NULL,0),invalid=string("not a theme",-1);
+        note_cluster_night(yes_value);assert(alt_cluster_night_mode()==1);
+        note_cluster_night(seed);note_cluster_night(invalid);
+        release(seed);release(invalid);
+        struct object *info=alt_build_cluster_display();
+        assert(info && get(info,"nightMode")->number==0);release(info);
     }
     hmi(epoch,"FULL");
     assert(alt_send_cluster_view_area(r,s,7,1,0)==0);

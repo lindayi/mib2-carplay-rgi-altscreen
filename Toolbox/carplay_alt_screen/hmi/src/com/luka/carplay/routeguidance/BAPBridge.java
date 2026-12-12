@@ -900,6 +900,12 @@ public class BAPBridge {
             } catch (Throwable t) {
                 Log.w(TAG, "onShutdown: BAP teardown threw (continuing to cleanup): " + t);
             }
+            try {
+                appConnectorNavi.updateDestinationInfo(
+                    new CombiBAPDestinationInfo(new CombiBAPNaviDestination()));
+            } catch (Throwable t) {
+                Log.w(TAG, "onShutdown: destination info clear failed: " + t);
+            }
             /* CarPlay RGI no longer owns FctIDs 19/20. Keep the rest of native RG
              * gated until phone disconnect, but let stock update route text. */
             com.luka.carplay.core.ScreenNavStatusGate.setCurrentPositionInfoBlocked(false);
@@ -1180,7 +1186,7 @@ public class BAPBridge {
                 sendDistanceToDestinationRaw(s.distDestM, false);
             }
 
-            /* 8. Time to destination (FctID 22) always remains absolute ETA.
+            /* 8. FctID 22 carries an absolute ETA or explicit unknown.
              * The click presentation is separate text in FctID 19 only. */
             if ((dirty & (RouteGuidance.State.DIRTY_TIME_REMAINING |
                           RouteGuidance.State.DIRTY_ETA |
@@ -1194,6 +1200,7 @@ public class BAPBridge {
                 dest = limitUtf8(dest, 50);
                 CombiBAPNaviDestination naviDest =
                     new CombiBAPNaviDestination("", "", dest, "", "", "", "");
+                naviDest.setPOIInfo(255, dest);
                 CombiBAPDestinationInfo destInfo = new CombiBAPDestinationInfo(naviDest);
                 appConnectorNavi.updateDestinationInfo(destInfo);
             }
@@ -1540,19 +1547,14 @@ public class BAPBridge {
 
     private void publishTimeToDestinationForMode() {
         int timeFormat = getHuNavigationTimeFormat();
-        /* ALWAYS type 1, the absolute arrival clock.  The cluster has no widget for
-         * timeInfoType 0: its whole distance-to-destination block in the VC is
-         * NavFPK_DTD_{ArrivalTime,ArrivalTime_visible,Distance,Distance_Unit,Distance_visible}
-         * - there is no remaining/duration field anywhere in gtf2.  Sending type 0 therefore
-         * does not switch the display, it blanks it (ArrivalTime_visible goes false), which is
-         * exactly what the smallscreen OK toggle used to do.  See
-         * docs/cluster/kdk-geometry.md. */
+        /* Type 1 shows the absolute arrival clock; (0, 0, -1) clears an unknown arrival. */
         long timeVal = currentArrivalSeconds();
         /* Stock expects a wall-clock epoch, not a zone identifier. */
         if (timeVal >= 0L) {
             timeVal = arrivalWallClockMs(timeVal * 1000L) / 1000L;
         }
-        appConnectorNavi.updateTimeToDestination(1, timeFormat, timeVal);
+        if (timeVal < 0L) appConnectorNavi.updateTimeToDestination(0, 0, -1L);
+        else appConnectorNavi.updateTimeToDestination(1, timeFormat, timeVal);
     }
 
     private long arrivalWallClockMs(long utcMs) {

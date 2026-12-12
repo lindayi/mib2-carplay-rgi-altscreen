@@ -23,7 +23,7 @@ public class AudioDrawerContextImpl implements AudioDrawerContext {
         Arrays.fill(alistcell, LIST_CELL_INACTIVE);
         this.listModel.addRow(alistcell);
         // Only the front MU owns the CarPlay/side-OPS presentation policy.
-        this.opsDrawer = audioenv.isFrontUnit() ? new OpsAudioDrawerPolicy(this.listModel) : null;
+        this.opsDrawer = audioenv.isFrontUnit() ? new OpsAudioDrawerPolicy(this.listModel, audioenv.framework) : null;
     }
 
     public void setContext(

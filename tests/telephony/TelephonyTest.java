@@ -215,6 +215,12 @@ public final class TelephonyTest {
             frame(receiver,CarplayBus.EVT_TEL_COMM,"signal:i:4\nregistration:i:5\ncarrier:s:Carrier\nbattery:i:65\n");
             await(new Condition(){public boolean test(){return phone.integer("updateSignalQuality")==80;}},"comm");
             check(phone.integer("updateRegisterState")==4,"roaming");
+            final int namedRequests=events.count("callNumber");
+            final int namedResults=phone.count("dialNumberResult");
+            listener.dialNumber("","Favorite");
+            await(new Condition(){public boolean test(){return phone.count("dialNumberResult")>namedResults;}},"name-only listener dispatch");
+            check(phone.integer("dialNumberResult")==0 && events.count("callNumber")==namedRequests+1
+                && events.last.get("callNumber")[0].equals("456"),"listener lost the contact-name argument");
             events.dialFail=true;
             listener.dialNumber("123","");
             await(new Condition(){public boolean test(){return phone.last.containsKey("dialNumberResult")&&phone.integer("dialNumberResult")==1;}},"dial failure");
