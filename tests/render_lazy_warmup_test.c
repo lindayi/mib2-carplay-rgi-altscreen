@@ -1,6 +1,6 @@
 /*
  * Verify maneuver_render cold-start lazy compilation, background warmup order,
- * fast clear-only path (KDK strip without 3D/FBOs), on-demand fallback, and
+ * fast transparent clear-only path, on-demand fallback, and
  * select()-backed idle wakeup latency.
  *
  * Includes production maneuver_render/render.c and server.c with lightweight
@@ -88,7 +88,6 @@ static int g_rec_draws;
 static GLuint g_rec_next_id = 1;
 static GLuint g_rec_bound_fbo;
 static int g_rec_vp_w, g_rec_vp_h;
-static int g_rec_kdk_stamps;
 static int fail_link;
 
 static GLuint glCreateShader(GLenum t) { (void)t; return g_rec_next_id++; }
@@ -131,8 +130,6 @@ static void glVertexAttrib1f(GLuint i, GLfloat v) { (void)i; (void)v; }
 static void glDrawArrays(GLenum m, GLint f, GLsizei c) {
     (void)m; (void)f; (void)c;
     g_rec_draws++;
-    if (g_rec_bound_fbo == 0 && g_rec_vp_w == 100 && g_rec_vp_h == 1)
-        g_rec_kdk_stamps++;
 }
 static void glViewport(GLint x, GLint y, GLsizei w, GLsizei h)
 { (void)x; (void)y; g_rec_vp_w = w; g_rec_vp_h = h; }
@@ -185,7 +182,6 @@ static void reset_rec(void) {
     g_rec_fbos = 0;
     g_rec_tex_uploads = 0;
     g_rec_draws = 0;
-    g_rec_kdk_stamps = 0;
     fail_link = 0;
 }
 
@@ -196,7 +192,7 @@ static void test_lit_failure(void) {
     render_warmup_step();
     assert(!render_lit_ready());
     render_clear_frame();
-    assert(!render_lit_ready() && g_rec_kdk_stamps==1);
+    assert(!render_lit_ready() && g_rec_draws==0);
     render_shutdown();
     reset_rec();
     assert(!render_init(328,181));
@@ -207,20 +203,21 @@ static void test_lit_failure(void) {
 static void test_staged_background_warmup(void) {
     reset_rec();
     assert(render_init(328, 181) == 0);
-    /* Startup compiles ONLY the flat blit program and uploads ONLY the 100x1 KDK strip. */
+    /* Startup compiles only the flat blit program, without allocating textures. */
     assert(g_rec_links == 1);
     assert(g_rec_fbos == 0);
-    assert(g_rec_tex_uploads == 1);
+    assert(g_rec_tex_uploads == 0);
     assert(g_flat_program != 0);
     assert(g_program == 0 && g_shadow_program == 0 && g_fxaa_prog == 0 && g_cutout_program == 0);
     assert(render_warmup_pending() == 1);
 
-    /* Fast clear-only frame stamps KDK-V1|1-0 on default FBO without compiling 3D/FBOs. */
+    /* Transparent clears need no shader draws or offscreen targets. */
     render_set_flag_atlas_paths("Toolbox/carplay_alt_screen/rgi_renderer/src/resources/flag_atlas.rgba", NULL, 128, 128, 14);
     render_clear_frame();
     assert(g_rec_links == 1);
     assert(g_rec_fbos == 0);
-    assert(g_rec_kdk_stamps == 1);
+    assert(g_rec_draws == 0 && g_rec_tex_uploads == 0);
+    assert(g_rec_bound_fbo == 0 && g_rec_vp_w == 328 && g_rec_vp_h == 181);
 
     /* Step 1: lit */
     assert(render_warmup_step() == 1);
@@ -262,7 +259,8 @@ static void test_on_demand_before_warmup(void) {
     assert(g_fxaa_prog == 0 && g_fxaa_fbo == 0);
     assert(g_cutout_program == 0);
     assert(g_flag_tex == 0);
-    assert(g_rec_kdk_stamps == 1);
+    assert(g_rec_draws > 0);
+    assert(g_rec_bound_fbo == 0 && g_rec_vp_w == 328 && g_rec_vp_h == 181);
 
     /* Lane guidance cutout compiles lazily on first use. */
     cr_rect_t r = {0, 120, 328, 60};

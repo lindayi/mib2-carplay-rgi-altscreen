@@ -32,8 +32,6 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function \
     -IToolbox/carplay_alt_screen/rgi_renderer/src/hostcheck -IToolbox/carplay_alt_screen/rgi_renderer/common tests/gl_program_cache_test.c -o "$OUT/gl_program_cache"
 "$OUT/gl_program_cache"
 
-cc -std=gnu99 -O1 -Wall -Wextra -Werror tests/kdk_annotation_test.c -o "$OUT/kdk_annotation"
-"$OUT/kdk_annotation"
 cc -std=gnu99 -O1 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
     -IToolbox/carplay_alt_screen/rgi_renderer/src -IToolbox/carplay_alt_screen/rgi_renderer/common \
     tests/render_lazy_warmup_test.c -lpthread -lm -o "$OUT/render_lazy_warmup"

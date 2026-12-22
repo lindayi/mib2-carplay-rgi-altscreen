@@ -371,8 +371,12 @@ Earlier JSON reports are historical, not necessarily the current build.
   See `docs/input/carplay-starting-state.md` and the upstream exclusion map.
 - Advertised cluster night state uses matched CFL/CF Boolean singleton pairs,
   never numeric truthiness. Keep command construction on the existing worker.
-  The KDK follow-off annotation belongs in the final 100x1 ECC strip, after
-  filtering/resolve and also on transparent clears; never scale or filter it.
+- The owner deferred `a26d3873` until future Sport-mode support. Implement its
+  KDK follow-off strip and the matching `libdm_modMain.so` displayable-98-to-20
+  configuration redirect together, with exact-P5145 guards, immutable originals,
+  rollback, restore and rescue. The renderer-only half cannot reach the cockpit's
+  annotation input and is not included. When added, stamp the final 100x1 ECC row
+  after resolve and on transparent clears, without scaling or filtering.
 - Lazy renderer warmup must preserve early Java connection and real lit-frame
   readiness. Keep local reconnect timing, footer/lane framing and AltScreen's
   lower active priority. Shader-cache writes may skip fsync because they are

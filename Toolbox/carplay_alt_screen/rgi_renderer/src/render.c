@@ -35,7 +35,6 @@
 #include "maneuver.h"
 #include "visible_area.h"
 #include "lane_panel.h"
-#include "kdk_annotation.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -303,9 +302,6 @@ static GLuint g_fxaa_prog = 0;
 static GLint  g_fxaa_attr_pos = -1;
 static GLint  g_fxaa_uni_tex = -1;
 static GLint  g_fxaa_uni_rcp = -1;  /* 1/width, 1/height */
-#ifdef PLATFORM_QNX
-static GLuint g_kdk_annot_tex = 0;  /* 100x1 GL_NEAREST KDK-V1|1-0 ECC strip */
-#endif
 static float g_mask_half_w = 1.6f;
 static float g_mask_half_h = 1.0f;
 
@@ -1165,8 +1161,7 @@ static int ensure_fxaa(void) {
  * ================================================================ */
 
 int render_init(int fb_width, int fb_height) {
-    /* Only the tiny flat blit shader is required at startup (needed for the
-     * initial transparent clear frame + QNX 100x1 KDK Follow=0 annotation).
+    /* Initialize only the flat blit shader used to resolve frames.
      * Heavy 3D/shadow/FXAA/cutout shaders, offscreen FBOs and flag_atlas are
      * warmed up lazily one step per idle tick, or on-demand if a maneuver
      * arrives before warmup reaches them. */
@@ -1193,22 +1188,6 @@ int render_init(int fb_width, int fb_height) {
 
     /* Save default framebuffer -- may not be 0 on macOS with MSAA */
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &g_default_fbo);
-
-#ifdef PLATFORM_QNX
-    {
-        uint8_t annot_rgba[CR_KDK_ANNOT_WIDTH * 4];
-        cr_kdk_annotation_fill_rgba(annot_rgba);
-        glGenTextures(1, &g_kdk_annot_tex);
-        glBindTexture(GL_TEXTURE_2D, g_kdk_annot_tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, CR_KDK_ANNOT_WIDTH, CR_KDK_ANNOT_HEIGHT, 0,
-                     GL_RGBA, GL_UNSIGNED_BYTE, annot_rgba);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glBindTexture(GL_TEXTURE_2D, 0);
-    }
-#endif
 
     g_warmup_stage = WARMUP_LIT;
     use_flat_program(1.0f);
@@ -1504,37 +1483,6 @@ static void sync_camera_uniforms(void) {
     g_z_bias = 0.0f;
 }
 
-#ifdef PLATFORM_QNX
-/* Stamp the 100x1 KDK-V1|1-0 (Follow=0) ECC strip at native 1:1 pixels in the
- * bottom row of the 328x181 GL framebuffer (top-down y=180, x=0..99). Drawn
- * with GL_NEAREST, blending and dithering disabled so DisplayManager blits
- * exact unmodified ECC bytes to LVDS2 (1000, 540). */
-static void stamp_kdk_annotation(void) {
-    if (!g_kdk_annot_tex || !g_flat_program ||
-        g_win_w < CR_KDK_ANNOT_WIDTH || g_win_h < CR_KDK_ANNOT_HEIGHT)
-        return;
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_DITHER);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    use_flat_program(1.0f);
-    glViewport(0, 0, CR_KDK_ANNOT_WIDTH, CR_KDK_ANNOT_HEIGHT);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, g_kdk_annot_tex);
-    glUniform1i(g_flat_tex, 0);
-    vb_reset();
-    vb_v(-1, -1, 0, 0,0,1);
-    vb_v( 1, -1, 0, 0,0,1);
-    vb_v( 1,  1, 0, 0,0,1);
-    vb_v(-1, -1, 0, 0,0,1);
-    vb_v( 1,  1, 0, 0,0,1);
-    vb_v(-1,  1, 0, 0,0,1);
-    vb_flush(1, 1, 1, 1);
-    glEnable(GL_DITHER);
-    glViewport(0, 0, g_win_w, g_win_h);
-}
-#endif
-
 int render_lit_ready(void) {
     return g_program != 0;
 }
@@ -1549,9 +1497,6 @@ void render_clear_frame(void) {
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT);
-#ifdef PLATFORM_QNX
-    stamp_kdk_annotation();
-#endif
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
 }
@@ -1835,9 +1780,6 @@ void render_end_frame(void) {
     vb_v( 1,  1, 0, 0,0,1);
     vb_v(-1,  1, 0, 0,0,1);
     vb_flush(1, 1, 1, 1);
-#ifdef PLATFORM_QNX
-    stamp_kdk_annotation();
-#endif
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     if (g_program) use_lit_program();
@@ -2086,12 +2028,6 @@ void render_shutdown(void) {
         glDeleteTextures(1, &g_flag_tex);
         g_flag_tex = 0;
     }
-#ifdef PLATFORM_QNX
-    if (g_kdk_annot_tex) {
-        glDeleteTextures(1, &g_kdk_annot_tex);
-        g_kdk_annot_tex = 0;
-    }
-#endif
     if (g_program) {
         glDeleteProgram(g_program);
         g_program = 0;
