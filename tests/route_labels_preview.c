@@ -4,6 +4,7 @@
 #include "../Toolbox/carplay_alt_screen/rgi_renderer/src/maneuver.h"
 #include "../Toolbox/carplay_alt_screen/rgi_renderer/src/route_labels.h"
 #include "../Toolbox/carplay_alt_screen/rgi_renderer/src/lane_panel.h"
+#include "../Toolbox/carplay_alt_screen/rgi_renderer/src/kdk_annotation.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +26,9 @@ static float elevation(void *ctx,const maneuver_state_t *m) {
 static void save(const char *name) {
     unsigned char pixels[328*181*4];
     glReadPixels(0,0,328,181,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    unsigned char annotation[CR_KDK_ANNOT_WIDTH*4];
+    cr_kdk_annotation_fill_rgba(annotation);
+    assert(!memcmp(pixels,annotation,sizeof(annotation)));
     char path[256];
     snprintf(path,sizeof(path),"/src/build/route-label-previews/%s.ppm",name);
     FILE *f=fopen(path,"wb");assert(f);
@@ -48,6 +52,15 @@ int main(void) {
     EGLContext context=eglCreateContext(display,config,EGL_NO_CONTEXT,context_attrs);
     assert(eglMakeCurrent(display,surface,surface,context));
     assert(!render_init(328,181));assert(!cr_route_labels_init());
+    render_clear_frame();
+    {
+        unsigned char row[CR_KDK_ANNOT_WIDTH*4],expected[CR_KDK_ANNOT_WIDTH*4],content[4];
+        cr_kdk_annotation_fill_rgba(expected);
+        glReadPixels(0,0,100,1,GL_RGBA,GL_UNSIGNED_BYTE,row);
+        glReadPixels(0,1,1,1,GL_RGBA,GL_UNSIGNED_BYTE,content);
+        assert(!memcmp(row,expected,sizeof(row)) && content[3]==0 && !render_lit_ready());
+    }
+    while (render_warmup_pending()) render_warmup_step();
     { extern float g_3d_offset_adjust; g_3d_offset_adjust=-.16f; }
     scene=cr_scene_create();assert(scene);
     maneuver_scene_provider_t provider={0};

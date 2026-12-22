@@ -124,6 +124,46 @@ the remaining replaced files for manual review.
 
 ## Updating the baseline
 
+### 2026-12-22 selected fixes and full STARTING adaptation
+
+Pinned Luka source: `ac6817a38d68e34a8e8d38f08e84f2a08644af89`, compared with
+`a76f4693` (110 newer reachable commits). Allemon `396ae65f` and yuedizhibo
+`bab2b658` remain unchanged. The canonical yuedizhibo inventory pin does not move.
+
+| Included | Integration and preserved behavior |
+| --- | --- |
+| `eb0a7a4e` STARTING gate | The owner approved the full state-machine adaptation. Keep its unchanged core and a narrow exact-MU1316 controller adapter, without importing console-key, audio-DSP or wireless owners. See [the investigation](input/carplay-starting-state.md) for binary evidence, synchronous-writer limits and test scope. |
+| `5670cda2` Boolean night state | Resolve matched CFL/CF Boolean singleton pairs and emit a real Boolean in the cluster advertisement and UUID-addressed command. The exact P5145 library exports the CFL pair. Keep the existing stream worker, bounded retries, receiver/session guards and live-value precedence; do not add a second command queue. |
+| `a26d3873` Sport-mode follow-off annotation | Stamp the stock-compatible `KDK-V1|1-0` data in the final ECC row, after resolve and on clear-only frames. Keep the 328x180 content area, footer and lane geometry unchanged. |
+| `88730777` plus `70b48677` renderer startup | Minimal initialization, lazy shader/FBO/atlas warmup, socket-aware idle wakeup and the later lit-program readiness guard. Retain the early Java connection, local 200 ms reconnect cadence, CLEAR/FRAME_READY ordering, footer options, enlarged shadow coverage and lower priority while AltScreen video is active. |
+| `b996c623` picture deduplication | Skip identical artwork pushes during metadata-only updates; invalidate that visible-state cache when unfocused so the same image can be restored later. Keep explicit empty/reset handling and picture request ownership. |
+| Cache-only durability change | The shader cache no longer forces a flash sync on the GL thread. Magic, key, length and driver link checks still reject invalid cached programs. This does not change preference or installer durability. |
+
+#### Left out, and why
+
+| Upstream work | Rationale |
+| --- | --- |
+| Native lyric/same-album track-claim pipeline (`f9fa7a4c`, the remaining `b996c623` changes) | Our native artwork transport has no phone track identifier or title/artist claim. Importing just its heuristics would weaken the passive-card rule that a changed track waits for a fresh receipt. A coherent transport/Java migration is separate; the compatible picture deduplication above is included. |
+| Permanent media-focus and muted-audio filtering around the gate | These existed in upstream's adapter before the STARTING patch. Local stock audio reports/releases remain unchanged; gate tests explicitly verify that policy. |
+| Apple Maps Complementary/Synchronized preference (`3587c86f`) | New presentation choice and reconnect-dependent advertisement, not required by the fixes. Current `showsInstruments` behavior stays selected. |
+| Cluster Scale / high-resolution stream / RGSS+CAS | Changes negotiated geometry, GPU cost and decoder/presenter ownership. It needs its own performance and clearance trial. |
+| Manual VC map appearance (Luka PR204) | New persistent preferences and OEM BAP input ownership; must be designed with our normal-MMI and VC controls, not layered over them. |
+| Vehicle-data card (PR198) | A new DSI/card feature with different layout and renderer. Other-car P1404 photos do not validate this Q5 or its existing cards. |
+| Route-info default/auto-return (PR194) | Already largely implemented locally. Its new 60-second choice is optional, and its View reset conflicts with our selected Keep-through-View behavior. |
+| New FctID19/20 ACK-settled handoff (`bbf0c835`) | Targets upstream's separate TurnTo/SignPost presentation. Our selected lower-bar and footer ownership differs; a raw port would change it rather than just fix a shared path. |
+| Compass suppression/reversal (`2ee3c137`) | We never imported the suppression; stock compass forwarding is already retained. |
+| Apple Maps destination sharing / parking-brake signaling | New user-confirmed navigation handoff and vehicle-data features, not startup prerequisites. No automatic native navigation is introduced. |
+| Native wireless, WLAN, Bluetooth handover, File-MFi, iOS transport changes | Different connection stack from the M2 Pro's wired receiver path. Do not import pairing/networking/identity material or coding changes as a cluster repair. |
+| Siri mixing, audio/upmix/model changes and J525 5.1.2 firmware | Different audio/firmware project with its own hardware and rollback requirements. |
+| AppLinks, configurable console keys, Phone-menu/disclaimer changes | New input and navigation flows; our existing touchpad/phone/VC owners stay in place. |
+| Other firmware/model support and Android Auto | Outside this project's P5145/MU1316 Q5/iOS scope. |
+| New M.I.B. installer and backup guard (`3c4b04fa`) | Our Toolbox installation already has exact firmware/unit-bound originals, transaction rollback and rescue. Replacing it with another installer or MicroPython dependency would weaken the current contract. |
+| GCC 15.3/Rust build migration and unrelated QEMU/release tooling | Not needed for the selected C/Java fixes. Keep the proven QNX 6.5 build and exact-stock fixtures; cross-build the selected changes on that toolchain. |
+
+This is a component integration, not wholesale parity with every new upstream
+feature. A later source build is separate from the SD prepared from `c82d68fb`;
+neither this document nor a host result establishes vehicle installation.
+
 ### 2026-12-12 compatible Luka correctness ports
 
 The owner approved the applicable fixes from Luka main

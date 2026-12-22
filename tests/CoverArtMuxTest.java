@@ -63,6 +63,8 @@ public final class CoverArtMuxTest {
             stock = 0;
             push.invoke(connector, station(11, "synthetic-one.png"));
             check(carplay == 1 && picture.getId() == 11, "initial CarPlay push missing");
+            push.invoke(connector, station(11, "synthetic-one.png"));
+            check(carplay == 1, "metadata-only update pushed identical artwork again");
             mux.requestPicture(0, 3);
             check(stock == 1 && carplay == 1, "other source's listRef zero was captured");
             for (int source : new int[]{21,37,255,-1}) mux.requestPicture(0, source);
@@ -76,10 +78,15 @@ public final class CoverArtMuxTest {
             check(carplay == 6, "background metadata pushed over stock media");
             connector.focus = true; mux.requestPicture(0, 37);
             check(carplay == 7 && picture.getId() == 22, "latest cached artwork lost");
+            connector.focus = false;
+            push.invoke(connector, station(22, "synthetic-two.png"));
+            connector.focus = true;
+            push.invoke(connector, station(22, "synthetic-two.png"));
+            check(carplay == 8, "same artwork was not restored after a background update");
             push.invoke(connector, station(0, null));
-            check(carplay == 8 && picture == null, "explicit empty artwork did not clear prior picture");
+            check(carplay == 9 && picture == null, "explicit empty artwork did not clear prior picture");
             mux.requestPicture(0, 21);
-            check(carplay == 9 && picture == null && stock == 5, "coverless request resurrected old artwork");
+            check(carplay == 10 && picture == null && stock == 5, "coverless request resurrected old artwork");
             push.invoke(connector, station(33, "synthetic-three.png"));
             active.setBoolean(null, false); int before = carplay;
             mux.requestPicture(0, 21); mux.requestPicture(0);

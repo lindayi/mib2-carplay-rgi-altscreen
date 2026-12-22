@@ -362,6 +362,22 @@ Earlier JSON reports are historical, not necessarily the current build.
 
 ### M2 Pro cold-start ordering: 2026-12-09
 
+- December 22: the owner approved the full upstream STARTING-mode gate after
+  the exact MU1316 shared-buffer and Java forwarding investigation. Preserve
+  the pinned `CarPlayStartModeGate` core; adapt only its existing DSI boundary.
+  Keep stock audio report/release policy, local input/phone owners and the
+  incoming-NAVI filter. Stop/rebind invalidate pending generic UI and tel URLs.
+  This addresses a main-resource startup defect, not a proven M2 Pro diagnosis.
+  See `docs/input/carplay-starting-state.md` and the upstream exclusion map.
+- Advertised cluster night state uses matched CFL/CF Boolean singleton pairs,
+  never numeric truthiness. Keep command construction on the existing worker.
+  The KDK follow-off annotation belongs in the final 100x1 ECC strip, after
+  filtering/resolve and also on transparent clears; never scale or filter it.
+- Lazy renderer warmup must preserve early Java connection and real lit-frame
+  readiness. Keep local reconnect timing, footer/lane framing and AltScreen's
+  lower active priority. Shader-cache writes may skip fsync because they are
+  validated disposable data; preferences and installer publication may not.
+
 - Owner confirms installing the October 27 package (prepared source `285d530e`;
   installed ID not independently read back). M2 Pro works when connected after
   the native Audi map is ready. Early cold-boot CarPlay can leave VC black/frozen;

@@ -32,6 +32,16 @@ cc -std=gnu99 -O1 -Wall -Wextra -Werror -Wno-unused-function \
     -IToolbox/carplay_alt_screen/rgi_renderer/src/hostcheck -IToolbox/carplay_alt_screen/rgi_renderer/common tests/gl_program_cache_test.c -o "$OUT/gl_program_cache"
 "$OUT/gl_program_cache"
 
+cc -std=gnu99 -O1 -Wall -Wextra -Werror tests/kdk_annotation_test.c -o "$OUT/kdk_annotation"
+"$OUT/kdk_annotation"
+cc -std=gnu99 -O1 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
+    -IToolbox/carplay_alt_screen/rgi_renderer/src -IToolbox/carplay_alt_screen/rgi_renderer/common \
+    tests/render_lazy_warmup_test.c -lpthread -lm -o "$OUT/render_lazy_warmup"
+"$OUT/render_lazy_warmup"
+cc -std=gnu99 -O1 -Wall -Wextra -Werror -IToolbox/carplay_alt_screen/rgi_renderer/common \
+    tests/renderer_peer_loss_test.c -o "$OUT/renderer_peer_loss"
+"$OUT/renderer_peer_loss"
+
 printf '%-32s ' coverart_safety_test
 cc -std=c99 -O2 -Wall -Wextra -Werror -pedantic -IToolbox/carplay_alt_screen/rgi_native/src \
     tests/coverart_safety_test.c Toolbox/carplay_alt_screen/rgi_native/src/coverart/jpeg_safety.c \

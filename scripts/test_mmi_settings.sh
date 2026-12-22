@@ -60,4 +60,5 @@ bash /src/scripts/test_rgi_upstream.sh
 TELEPHONY_TEST_MODE=java bash /src/scripts/test_telephony.sh
 bash /src/scripts/test_route_info.sh
 bash /src/scripts/test_java_transports.sh
+bash /src/scripts/test_starting_mode.sh
 '
