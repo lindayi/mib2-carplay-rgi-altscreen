@@ -67,6 +67,17 @@ public class AppConnectorTerminalMode extends AbstractAppConnectorAudio implemen
         super.updateCurrentStation(stationInfo);
     }
 
+    public void notifyAudioApplicationInFocusChanged(int audioApp) {
+        super.notifyAudioApplicationInFocusChanged(audioApp);
+        if (this.isAudioApplicationInFocus()) {
+            try {
+                this.pictureProvider.repushOnFocusGain(SOURCE_TYPE_VC);
+            } catch (Exception e) {
+                this.logChannel.log(1000000, "[AppConnectorTerminalMode#focusCoverArt] error: " + e.getMessage());
+            }
+        }
+    }
+
     private void pushCoverArt(CombiBAPCurrentStationInfo stationInfo) {
         try {
             if (!com.luka.carplay.core.CarPlayApp.isActive() || stationInfo == null) {

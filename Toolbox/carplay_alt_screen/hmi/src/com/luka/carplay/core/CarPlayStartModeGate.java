@@ -266,6 +266,8 @@ public final class CarPlayStartModeGate {
         boolean hasPendingBase;
         ResourceSnap pendingBase;
         ResourceSnap deferredExposingBase;
+        ResourceSnap deferredRelease;
+        int deferredReleaseSource = -1;
         final boolean[] hold = new boolean[HOLD_COUNT];
         final ResourceSnap[] holdSnap = new ResourceSnap[HOLD_COUNT];
         final boolean[] sawBorrow = new boolean[HOLD_COUNT];
@@ -303,6 +305,8 @@ public final class CarPlayStartModeGate {
             c.hasPendingBase = this.hasPendingBase;
             c.pendingBase = this.pendingBase;
             c.deferredExposingBase = this.deferredExposingBase;
+            c.deferredRelease = this.deferredRelease;
+            c.deferredReleaseSource = this.deferredReleaseSource;
             for (int i = 0; i < HOLD_COUNT; i++) {
                 c.hold[i] = this.hold[i];
                 c.holdSnap[i] = this.holdSnap[i];
@@ -381,6 +385,9 @@ public final class CarPlayStartModeGate {
     private static final class DeferredBase {
         final int resourceId;
         final ResourceSnap base;
+        ResourceSnap release;
+        final int releaseSource;
+        boolean releaseQueued;
         final boolean stateSeeded;
         boolean requireSeededLive;
         final boolean[] hold = new boolean[HOLD_COUNT];
@@ -399,6 +406,8 @@ public final class CarPlayStartModeGate {
         DeferredBase(ResourceSlot slot, boolean stateSeeded) {
             this.resourceId = slot.resourceId;
             this.base = slot.deferredExposingBase;
+            this.release = slot.deferredRelease;
+            this.releaseSource = slot.deferredReleaseSource;
             this.stateSeeded = stateSeeded;
             for (int i = 0; i < HOLD_COUNT; i++) {
                 this.hold[i] = slot.hold[i];
@@ -414,7 +423,8 @@ public final class CarPlayStartModeGate {
                 || slot.parkedByLiveAudioRestriction
                 || slot.parkedByLiveAudioPause;
             this.sawMuCallRelease = slot.sawMuCallRelease;
-            this.hadLiveBlockAfterRelease = slot.sawMuCallRelease && !slot.hold[SRC_MU_CALL];
+            this.hadLiveBlockAfterRelease = this.release != null
+                || (slot.sawMuCallRelease && !slot.hold[SRC_MU_CALL]);
             this.sawLimitedRelease = slot.sawLimitedRelease;
         }
 
@@ -428,6 +438,7 @@ public final class CarPlayStartModeGate {
     }
 
     private static final class QueuedSend {
+        DeferredBase deferredRelease;
         final long seq;
         final boolean isUi;
         final ModeBatch batch;
@@ -703,7 +714,7 @@ public final class CarPlayStartModeGate {
         }
     }
 
-    /** Re-evaluate ACTIVE deferred UNTAKE bases that were blocked only by live state after a release. */
+    /** Re-evaluate resource returns blocked by live state after a release. */
     public void onLiveStateUpdated() {
         boolean becomeWriter = false;
         synchronized (this.lock) {
@@ -2218,6 +2229,7 @@ public final class CarPlayStartModeGate {
             return;
         }
 
+        if (qs.deferredRelease != null && !allowDeferredReleaseAsWriter(qs)) return;
         boolean wasActive;
         synchronized (this.lock) {
             if (qs.seq <= this.latestResetSeq || qs.bindingEpoch != this.installedBindingEpoch) {
@@ -2433,6 +2445,7 @@ public final class CarPlayStartModeGate {
             if (r == null) continue;
             ResourceSlot slot = getOrCreateResSlot(fp.slots, r.resourceId);
             if (r.transferType == TRANSFER_BORROW) {
+                slot.deferredRelease = null;
                 int holdIdx = (source >= 0 && source < HOLD_COUNT) ? source : SRC_OTHER;
                 slot.hold[holdIdx] = true;
                 slot.holdSnap[holdIdx] = r;
@@ -2483,9 +2496,11 @@ public final class CarPlayStartModeGate {
                     slot.cnReconciledPending = true;
                 }
                 if (slot.hasAnyHold() || isReleaseVetoed(r.resourceId, source, liveSeeded, live)) {
+                    parkReleaseLocked(slot, r, source, live);
                     Log.w(TAG, "filter flushing UNBORROW gen=" + fp.generation
                         + " resId=" + r.resourceId + " src=" + source);
                 } else {
+                    slot.deferredRelease = null;
                     outRes.add(r);
                     if (slot.deferredExposingBase != null
                         && (hadHold || matchesLiveParkReleaseSource(slot, source))) {
@@ -2623,6 +2638,9 @@ public final class CarPlayStartModeGate {
             }
 
             if (stillHeld) {
+                if (slot.baselineBorrowed && slot.lastRelease != null) {
+                    parkReleaseLocked(slot, slot.lastRelease, slot.lastReleaseSource, live);
+                }
                 /* Do not permanently cancel pending explicit UI here; planForUi and
                  * executeQueuedSend re-check hasSurvivingScreenHoldLocked() at dispatch
                  * (note planForUi marks uiSent=true when it runs, so an explicit tap is
@@ -2656,6 +2674,7 @@ public final class CarPlayStartModeGate {
                 if (slot.baselineBorrowed && slot.lastRelease != null) {
                     vetoed = isReleaseVetoed(slot.resourceId, slot.lastReleaseSource, liveSeeded, live);
                     if (vetoed) {
+                        parkReleaseLocked(slot, slot.lastRelease, slot.lastReleaseSource, live);
                         Log.w(TAG, "veto release gen=" + fp.generation
                             + " resId=" + slot.resourceId
                             + " src=" + slot.lastReleaseSource);
@@ -2672,9 +2691,12 @@ public final class CarPlayStartModeGate {
                         Log.w(TAG, "preserving lone UNBORROW on unknown baseline gen="
                             + fp.generation + " resId=" + slot.resourceId);
                         release = slot.lastRelease;
-                    } else if (slot.resourceId == RES_MAIN_SCREEN) {
-                        fp.uiCancelled = true;
-                        this.markFailedFlushPlanReleasesLocked(fp);
+                    } else {
+                        parkReleaseLocked(slot, slot.lastRelease, slot.lastReleaseSource, live);
+                        if (slot.resourceId == RES_MAIN_SCREEN) {
+                            fp.uiCancelled = true;
+                            this.markFailedFlushPlanReleasesLocked(fp);
+                        }
                     }
                 }
                 if (base != null && base.transferType == TRANSFER_UNTAKE
@@ -2858,7 +2880,7 @@ public final class CarPlayStartModeGate {
             FlushPlan fp = this.pendingFlush;
             for (int i = 0; i < fp.slots.size(); i++) {
                 ResourceSlot s = (ResourceSlot)fp.slots.get(i);
-                if (s.deferredExposingBase != null) {
+                if (s.deferredExposingBase != null || s.deferredRelease != null) {
                     if (carried == null) carried = new ArrayList();
                     carried.add(new DeferredBase(s, fp.stateSeeded));
                 }
@@ -2869,7 +2891,7 @@ public final class CarPlayStartModeGate {
                 this.activeDeferredEpoch = fp.bindingEpoch;
                 this.activeDeferredDeviceKey = fp.deviceKey;
                 this.recheckDeferredBasesPending = this.hasRecheckableDeferredBaseLocked();
-                Log.i(TAG, "carry " + carried.size() + " deferred UNTAKE(s) into ACTIVE gen=" + fp.generation);
+                Log.i(TAG, "carry " + carried.size() + " deferred resource return(s) into ACTIVE gen=" + fp.generation);
             } else {
                 this.activeDeferredBases = null;
                 this.activeDeferredDeviceKey = null;
@@ -2893,7 +2915,8 @@ public final class CarPlayStartModeGate {
                 || this.activeDeferredEpoch != this.installedBindingEpoch) {
                 return;
             }
-            int source = classifyReason(qs.batch.reason);
+            int source = qs.deferredRelease != null ? qs.deferredRelease.releaseSource
+                : classifyReason(qs.batch.reason);
             expectedGen = this.activeDeferredGen;
             expectedEpoch = this.activeDeferredEpoch;
             devKey = this.activeDeferredDeviceKey;
@@ -2907,6 +2930,11 @@ public final class CarPlayStartModeGate {
                         /* Superseded by newer permanent intent. */
                         this.activeDeferredBases.remove(idx);
                     } else if (r.transferType == TRANSFER_BORROW) {
+                        db.release = null;
+                        if (db.base == null) {
+                            this.activeDeferredBases.remove(idx);
+                            continue;
+                        }
                         int holdIdx = (source >= 0 && source < HOLD_COUNT) ? source : SRC_OTHER;
                         db.hold[holdIdx] = true;
                         db.sawBorrow[holdIdx] = true;
@@ -2919,6 +2947,11 @@ public final class CarPlayStartModeGate {
                         db.parkedByLiveAudioPause = false;
                         db.cnCrossResourceCandidate = false;
                     } else if (r.transferType == TRANSFER_UNBORROW) {
+                        db.release = null;
+                        if (db.base == null) {
+                            this.activeDeferredBases.remove(idx);
+                            continue;
+                        }
                         boolean hadHold = db.hasAnyHold();
                         if (r.resourceId == RES_MAIN_AUDIO && source == SRC_MU_CALL) {
                             db.sawMuCallRelease = true;
@@ -2943,7 +2976,7 @@ public final class CarPlayStartModeGate {
                         }
                         if (!db.hasAnyHold()) {
                             boolean matched;
-                            if (hadHold) {
+                            if (hadHold || qs.deferredRelease == db) {
                                 matched = true;
                             } else {
                                 matched = matchesLiveParkReleaseSource(db, source);
@@ -3097,8 +3130,7 @@ public final class CarPlayStartModeGate {
                             db.holdInitialUnattributed = false;
                             db.cnScreenInducedAudioBorrow = false;
                             db.hadLiveBlockAfterRelease = false;
-                            this.activeDeferredBases.remove(idx);
-                            toEmit.add(db.base);
+                            returnDeferredResourceLocked(db, toEmit);
                         } else if (!hasQueuedBorrowLocked(RES_MAIN_AUDIO)
                             && (!db.hasAttributedHold()
                                 || (db.hold[SRC_CONSTRAINT] && !db.sawBorrow[SRC_CONSTRAINT] && db.sawMuCallRelease))
@@ -3116,8 +3148,7 @@ public final class CarPlayStartModeGate {
                         && !isResourceLiveBlocked(db.resourceId, live, db.triggerReleaseSource)
                         && !hasQueuedBorrowLocked(db.resourceId)) {
                         db.hadLiveBlockAfterRelease = false;
-                        this.activeDeferredBases.remove(idx);
-                        toEmit.add(db.base);
+                        returnDeferredResourceLocked(db, toEmit);
                     } else if (!hasQueuedBorrowLocked(db.resourceId)
                         && (!db.hasAnyHold()
                             || (db.resourceId == RES_MAIN_AUDIO && db.hold[SRC_CONSTRAINT]
@@ -3239,15 +3270,13 @@ public final class CarPlayStartModeGate {
                             db.holdInitialUnattributed = false;
                             db.cnScreenInducedAudioBorrow = false;
                             db.hadLiveBlockAfterRelease = false;
-                            this.activeDeferredBases.remove(i);
-                            toEmit.add(db.base);
+                            returnDeferredResourceLocked(db, toEmit);
                         }
                     } else if (!db.hasAnyHold()
                         && !isResourceLiveBlocked(db.resourceId, live, -1)
                         && !hasQueuedBorrowLocked(db.resourceId)) {
                         db.hadLiveBlockAfterRelease = false;
-                        this.activeDeferredBases.remove(i);
-                        toEmit.add(db.base);
+                        returnDeferredResourceLocked(db, toEmit);
                     }
                 }
                 if (this.activeDeferredBases.isEmpty()) {
@@ -3267,6 +3296,74 @@ public final class CarPlayStartModeGate {
                 Log.w(TAG, "deferred UNTAKE after live state update failed", t);
             }
         }
+    }
+
+    private static void parkReleaseLocked(ResourceSlot slot, ResourceSnap release, int source, LiveState live) {
+        slot.deferredRelease = release;
+        slot.deferredReleaseSource = source;
+        recordLiveParkReasonLocked(slot, live);
+    }
+
+    private void returnDeferredResourceLocked(DeferredBase db, ArrayList bases) {
+        if (db.release != null) {
+            db.hadLiveBlockAfterRelease = true;
+            if (!db.releaseQueued) {
+                QueuedSend qs = new QueuedSend(++this.nextSeq,
+                    new ModeBatch(new ResourceSnap[]{db.release}, EMPTY_APP, "deferred:release-after-state-update"),
+                    this.activeDeferredGen, true, this.activeDeferredEpoch, true);
+                qs.deferredRelease = db;
+                db.releaseQueued = true;
+                this.queue.add(qs);
+            }
+        } else {
+            this.activeDeferredBases.remove(db);
+            if (db.base != null) bases.add(db.base);
+        }
+    }
+
+    private boolean allowDeferredReleaseAsWriter(QueuedSend qs) {
+        DeferredBase db = qs.deferredRelease;
+        for (int attempt = 0; attempt < 8; attempt++) {
+            Object key;
+            long sRev;
+            long aRev;
+            long oRev;
+            long liveSeq;
+            synchronized (this.lock) {
+                db.releaseQueued = false;
+                if (this.state != STATE_ACTIVE || this.activeDeferredBases == null
+                    || !this.activeDeferredBases.contains(db)
+                    || db.release != qs.batch.resources[0]
+                    || qs.seq <= this.latestResetSeq || qs.generation != this.generation
+                    || qs.bindingEpoch != this.installedBindingEpoch) return false;
+                key = this.activeDeferredDeviceKey;
+                sRev = this.screenHoldRevision;
+                aRev = this.audioHoldRevision;
+                oRev = this.otherHoldRevision;
+                liveSeq = this.liveStateUpdateSeq;
+            }
+            boolean valid = safeIsActivationValid(key);
+            LiveState live = valid ? safeProbeLiveState() : null;
+            synchronized (this.lock) {
+                if (!valid || this.state != STATE_ACTIVE || this.activeDeferredBases == null
+                    || !this.activeDeferredBases.contains(db) || db.release != qs.batch.resources[0]
+                    || qs.seq <= this.latestResetSeq || qs.generation != this.generation
+                    || qs.bindingEpoch != this.installedBindingEpoch) return false;
+                if (sRev != this.screenHoldRevision || aRev != this.audioHoldRevision
+                    || oRev != this.otherHoldRevision || liveSeq != this.liveStateUpdateSeq) continue;
+                boolean seeded = live != null && live.seeded;
+                if (seeded) db.requireSeededLive = true;
+                if (db.requireSeededLive && !seeded) return false;
+                reconcileSeededMuCallAudioConstraintLocked(db, seeded, live);
+                return !db.hasAnyHold()
+                    && !isResourceLiveBlocked(db.resourceId, live, -1)
+                    && !hasQueuedBorrowLocked(db.resourceId)
+                    && !(db.cnScreenInducedAudioBorrow
+                        && ((seeded && live.screenRestricted) || isActiveScreenConstraintHeldLocked()
+                            || hasQueuedBorrowLocked(RES_MAIN_SCREEN)));
+            }
+        }
+        return false;
     }
 
     private static void reconcileSeededMuCallAudioConstraintLocked(
@@ -3366,6 +3463,7 @@ public final class CarPlayStartModeGate {
                     || hasQueuedBorrowLocked(r.resourceId)
                     || isReleaseVetoed(r.resourceId, relSrc, liveSeeded, live);
                 if (blocked) {
+                    if (slot != null) parkReleaseLocked(slot, r, relSrc, live);
                     Log.w(TAG, "drop blocked UNBORROW at dispatch gen="
                         + (fp != null ? fp.generation : -1L)
                         + " resId=" + r.resourceId + " src=" + relSrc);

@@ -60,23 +60,6 @@
 #define FLAG_ATLAS_LOCAL_PATH      "./flag_atlas.rgba"
 #define FLAG_ATLAS_PRODUCTION_PATH "/mnt/app/root/hooks/flag_atlas.rgba"
 
-static int timespec_elapsed_at_least(const struct timespec *now,
-                                     const struct timespec *last,
-                                     long seconds,
-                                     long nanoseconds) {
-    long ds;
-    long dns;
-
-    if (last->tv_sec == 0) return 1;
-
-    ds = (long)(now->tv_sec - last->tv_sec);
-    if (ds > seconds) return 1;
-    if (ds < seconds) return 0;
-
-    dns = now->tv_nsec - last->tv_nsec;
-    return dns >= nanoseconds;
-}
-
 #ifdef PLATFORM_QNX
 static int render_priority_ready, altscreen_priority_active;
 /* AltScreen video state, re-read from its markers at most once per second. */
@@ -858,8 +841,7 @@ int main(int argc, char **argv) {
 #endif
 
             if (clear_only) {
-                /* Fast transparent clear + QNX KDK Follow=0 annotation directly
-                 * on the default framebuffer without allocating/running the full
+                /* Fast transparent clear on the default framebuffer without allocating/running the full
                  * 3D/mask/FXAA pipeline for an alpha=0 cleared frame. */
                 watch_stage(WATCH_BEGIN_FRAME);
                 render_clear_frame();
@@ -877,6 +859,11 @@ int main(int argc, char **argv) {
                 render_set_route_progress(show_progress?g_arrow.fill:0,show_progress?g_arrow.path_weight:0,show_progress?g_arrow.glow:0);
                 watch_stage(WATCH_BEGIN_FRAME);
                 render_begin_frame();
+                if (render_failed()) {
+                    fprintf(stderr, "render: mandatory shader failed; exiting for supervised restart\n");
+                    exit_status = 1;
+                    break;
+                }
                 watch_stage(WATCH_SCENE_DRAW);
                 maneuver_draw(&g_engine.current, next_ptr);
                 cr_rect_t panel_visible;
@@ -1034,10 +1021,15 @@ int main(int argc, char **argv) {
                 raise_render_priority();
             } else if (!cr_server_has_pending_data()
                     && timespec_elapsed_at_least(&t_start, &t_loop_start, 1, 500000000L)
-                    && (warmup_last.tv_sec == 0
+                    && ((warmup_last.tv_sec == 0 && warmup_last.tv_nsec == 0)
                         || timespec_elapsed_at_least(&t_start, &warmup_last, 0, 200000000L))) {
                 watch_stage(WATCH_WARMUP);
                 render_warmup_step();
+                if (render_failed()) {
+                    fprintf(stderr, "render: mandatory shader failed; exiting for supervised restart\n");
+                    exit_status = 1;
+                    break;
+                }
                 watch_stage(WATCH_IDLE);
                 __sync_fetch_and_add(&g_loop_progress, 1);
                 clock_gettime(CLOCK_MONOTONIC, &warmup_last);

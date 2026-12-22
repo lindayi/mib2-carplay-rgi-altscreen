@@ -11,6 +11,7 @@ import sun.misc.Unsafe;
 public final class CoverArtMuxTest {
     static int carplay, stock;
     static ResourceLocator picture;
+    static boolean failPicture;
     static final class Module extends CombiModuleAudio {
         IPictureManager manager;
         Module() { super(null, null); }
@@ -37,7 +38,12 @@ public final class CoverArtMuxTest {
             new Class[]{IPictureManager.class}, (p,m,a) -> {
                 check(m.getName().equals("responseCoverArt") && ((Long)a[0]).longValue() == 0,
                     "unexpected picture request");
-                carplay++; picture = (ResourceLocator)a[2]; return null;
+                carplay++;
+                if (failPicture) {
+                    failPicture = false;
+                    throw new IllegalStateException("synthetic picture send failure");
+                }
+                picture = (ResourceLocator)a[2]; return null;
             });
         Connector connector = (Connector)u.allocateInstance(Connector.class);
         connector.module = module; connector.focus = true;
@@ -94,6 +100,31 @@ public final class CoverArtMuxTest {
             push.invoke(connector, new Object[]{null});
             active.setBoolean(null, true); mux.requestPicture(0, 37);
             check(stock == 8 && carplay == before, "reset resurrected a retired picture");
+
+            phone.update(0,21,new ResourceLocator(44,"synthetic-four.png"));
+            before = carplay;
+            connector.focus = false;
+            connector.focus = true;
+            phone.repushOnFocusGain(21);
+            check(carplay == before+1 && picture.getId()==44,
+                "focus regain without a background update lost cached artwork");
+            phone.update(0,21,new ResourceLocator(44,"synthetic-four.png"));
+            check(carplay == before+1, "metadata replay duplicated the successful focus push");
+            failPicture = true;
+            try { phone.update(0,21,null); throw new AssertionError("picture failure not injected"); }
+            catch (IllegalStateException expected) {}
+            check(picture.getId()==44, "failed clear changed the visible picture");
+            phone.update(0,21,null);
+            check(carplay == before+3 && picture==null, "failed clear suppressed its retry");
+            phone.update(0,21,null);
+            check(carplay == before+3, "successful clear was not deduplicated");
+            failPicture = true;
+            try {
+                phone.update(0,21,new ResourceLocator(55,"synthetic-five.png"));
+                throw new AssertionError("picture failure not injected");
+            } catch (IllegalStateException expected) {}
+            phone.update(0,21,new ResourceLocator(55,"synthetic-five.png"));
+            check(carplay == before+5 && picture.getId()==55, "failed new picture suppressed its retry");
         } finally { active.setBoolean(null, wasActive); }
         System.out.println("CoverArtMux: real listRef zero, focus/session gates, latest replay, explicit clear and stock fallback PASS");
     }

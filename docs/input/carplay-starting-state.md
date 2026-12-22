@@ -7,8 +7,9 @@ The shared startup-mode buffer issue applies to the retained
 the stock DSI path used with the external M2 Pro adapter reaches the same code.
 
 The owner approved a full gate adaptation after reviewing its broader
-arbitration scope. The candidate imports Luka's `CarPlayStartModeGate` unchanged
-from `ac6817a38d68e34a8e8d38f08e84f2a08644af89` and adapts its controller boundary
+arbitration scope. The candidate imports Luka's `CarPlayStartModeGate`
+from `ac6817a38d68e34a8e8d38f08e84f2a08644af89`, repairs its deferred-release
+handling described below, and adapts its controller boundary
 to this project's existing owners. This is not a sleep, a periodic `showUI`, a
 USB reset, or a new cluster-context controller.
 
@@ -57,8 +58,9 @@ parked-vehicle observation, not a guarantee against every stalled OEM service.
 
 ## Local adaptation
 
-- Keep the full gate state machine. Its Git blob is
-  `e9d788b85f4b5407eb5a0f41aa8719fb80d299e6`.
+- Keep the full gate state machine. The upstream base blob is
+  `e9d788b85f4b5407eb5a0f41aa8719fb80d299e6`; the local release correction
+  is an explicit source delta, not an unchanged import.
 - Use the existing stock TerminalMode dispatcher, state handler and device
   callbacks. Only the main-screen/audio resource boundary changes; Java's
   `ClusterStateController` remains the sole cluster-context writer.
@@ -66,12 +68,21 @@ parked-vehicle observation, not a guarantee against every stalled OEM service.
   filtering, Java/DSI call-state ownership and stock emergency/service actions.
 - Route the existing diagnostic `requestUI(0)` through the gate. Tests use this
   real local caller instead of importing upstream's configurable console keys.
-- Preserve numeric dialing through the existing phone worker. A pending
-  `tel:` URL is fenced against stale generic UI replay and reset on stop/rebind.
+- Preserve numeric dialing through the existing phone worker. Each explicit
+  dial sends its `tel:` URL once and cancels pending generic UI. Do not park
+  that same URL for another send when the screen changes owner.
   Do not add another phone action registration or silently switch Audi menus.
 - Preserve stock incoming audio-type reports and existing release policy.
   Upstream's separate persistent media-focus/mute suppression is not a
   prerequisite for the state machine and is not imported.
+
+The exact stock Online POI callback publishes call-ended before clearing its
+live audio restriction. A host reproduction ended the call during FLUSHING:
+the upstream gate dropped the blocked UNBORROW, then had no release left to
+send when the restriction cleared. The correction retains that release beside
+any pending permanent return, on the same writer. It rechecks live state, holds,
+device, binding and generation at dispatch. A successful release precedes a
+pending UNTAKE; a renewed borrow or retired session invalidates the old release.
 
 ## Verification and vehicle checks
 

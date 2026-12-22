@@ -364,7 +364,10 @@ Earlier JSON reports are historical, not necessarily the current build.
 
 - December 22: the owner approved the full upstream STARTING-mode gate after
   the exact MU1316 shared-buffer and Java forwarding investigation. Preserve
-  the pinned `CarPlayStartModeGate` core; adapt only its existing DSI boundary.
+  its state machine and existing DSI boundary. The local deferred-release fix
+  retains blocked UNBORROWs on that same writer: stock Online POI ends the call
+  before clearing its live audio restriction. Recheck identity, binding, live
+  state and independent holds; send the release before a pending UNTAKE.
   Keep stock audio report/release policy, local input/phone owners and the
   incoming-NAVI filter. Stop/rebind invalidate pending generic UI and tel URLs.
   This addresses a main-resource startup defect, not a proven M2 Pro diagnosis.
@@ -381,6 +384,11 @@ Earlier JSON reports are historical, not necessarily the current build.
   readiness. Keep local reconnect timing, footer/lane framing and AltScreen's
   lower active priority. Shader-cache writes may skip fsync because they are
   validated disposable data; preferences and installer publication may not.
+- Mandatory lit-shader failure must exit for existing supervision, not remain
+  alive without FRAME_READY. Normalize elapsed nanoseconds before comparing
+  fractional warmup deadlines. Artwork deduplication tracks successful pushes;
+  focus regain explicitly replays cached art even without off-focus updates.
+  Each explicit phone dial sends its URL once, not again on screen handover.
 
 - Owner confirms installing the October 27 package (prepared source `285d530e`;
   installed ID not independently read back). M2 Pro works when connected after

@@ -1033,11 +1033,10 @@ public class CarplayDSILifecycleController extends AbstractDSIController impleme
 
         public void callNumber(String s) {
             this.cancelPendingUi();
+            this.this$0.dsiCarPlayListener.setPendingTelUrl(null);
             Buffer buffer = new Buffer();
             buffer.append(DSI_TEL_IDENTIFIER);
             buffer.append(s);
-            if (!this.this$0.dsiCarPlayListener.isScreenOwnedByDevice())
-                this.this$0.dsiCarPlayListener.setPendingTelUrl(buffer.toString());
             this.this$0.dsiCarplaySafe.requestUI2(buffer.toString());
         }
 

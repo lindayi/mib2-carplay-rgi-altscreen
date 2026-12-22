@@ -1487,6 +1487,10 @@ int render_lit_ready(void) {
     return g_program != 0;
 }
 
+int render_failed(void) {
+    return g_lit_tried && !g_program;
+}
+
 void render_clear_frame(void) {
     double now = viewport_now();
     g_persp_t = (float)g_perspective;

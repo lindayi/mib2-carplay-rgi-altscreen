@@ -23,7 +23,7 @@ typedef enum {
     RENDER_MAT_COUNT
 } render_material_t;
 
-/* Initialize minimal GL state (flat blit shader + QNX KDK annotation texture).
+/* Initialize minimal GL state (flat blit shader).
  * Heavy 3D/shadow/FXAA/cutout programs and offscreen FBOs are compiled lazily
  * via render_warmup_step() during idle or on-demand on the first real frame.
  * Call after platform_init(). Returns 0 on success. */
@@ -36,12 +36,14 @@ int render_warmup_pending(void);
  * flag atlas) on the GL thread during idle. Returns 1 if more steps remain. */
 int render_warmup_step(void);
 
-/* Fast transparent clear directly on the default framebuffer (plus QNX KDK
- * Follow=0 annotation strip), skipping 3D/mask/FXAA passes and deferred init. */
+/* Fast transparent clear on the default framebuffer, without deferred init. */
 void render_clear_frame(void);
 
 /* Returns 1 once the required lit 3D road/maneuver shader program is linked. */
 int render_lit_ready(void);
+
+/* A mandatory shader failure requires process exit so supervision can recover. */
+int render_failed(void);
 
 /* Begin frame -- clear screen. */
 void render_begin_frame(void);

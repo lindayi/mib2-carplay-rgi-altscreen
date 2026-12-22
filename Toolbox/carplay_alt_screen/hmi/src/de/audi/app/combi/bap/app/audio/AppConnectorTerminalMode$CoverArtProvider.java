@@ -9,6 +9,8 @@ class AppConnectorTerminalMode$CoverArtProvider implements IPictureProvider {
     private long currentEntry = -1;
     private ResourceLocator currentPicture;
     private boolean showingPicture;
+    private long shownEntry = -1;
+    private ResourceLocator shownPicture;
 
     AppConnectorTerminalMode$CoverArtProvider(AppConnectorTerminalMode outer) {
         this.connector = outer;
@@ -27,12 +29,12 @@ class AppConnectorTerminalMode$CoverArtProvider implements IPictureProvider {
                 || !connector.isAudioApplicationInFocus()) return false;
         connector.getCombiModule().getPictureManager()
             .responseCoverArt(entryID, sourceType, currentPicture, false);
-        showingPicture = currentPicture != null;
+        rememberShown(entryID, currentPicture);
         return true;
     }
 
     synchronized void update(long entryID, int sourceType, ResourceLocator picture) {
-        boolean same = showingPicture && currentEntry == entryID && samePicture(picture, currentPicture);
+        boolean same = showingPicture && shownEntry == entryID && samePicture(picture, shownPicture);
         currentEntry = entryID;
         currentPicture = picture;
         if (!com.luka.carplay.core.CarPlayApp.isActive() || !connector.isAudioApplicationInFocus()) {
@@ -43,6 +45,21 @@ class AppConnectorTerminalMode$CoverArtProvider implements IPictureProvider {
         if (picture == null && !showingPicture) return;
         connector.getCombiModule().getPictureManager()
             .responseCoverArt(entryID, sourceType, picture, true);
+        rememberShown(entryID, picture);
+    }
+
+    synchronized void repushOnFocusGain(int sourceType) {
+        showingPicture = false;
+        if (currentEntry < 0 || currentPicture == null || !com.luka.carplay.core.CarPlayApp.isActive()
+                || !connector.isAudioApplicationInFocus()) return;
+        connector.getCombiModule().getPictureManager()
+            .responseCoverArt(currentEntry, sourceType, currentPicture, true);
+        rememberShown(currentEntry, currentPicture);
+    }
+
+    private void rememberShown(long entryID, ResourceLocator picture) {
+        shownEntry = entryID;
+        shownPicture = picture;
         showingPicture = picture != null;
     }
 
@@ -57,5 +74,7 @@ class AppConnectorTerminalMode$CoverArtProvider implements IPictureProvider {
         currentEntry = -1;
         currentPicture = null;
         showingPicture = false;
+        shownEntry = -1;
+        shownPicture = null;
     }
 }

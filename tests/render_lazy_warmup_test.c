@@ -188,16 +188,23 @@ static void reset_rec(void) {
 static void test_lit_failure(void) {
     reset_rec();
     assert(!render_init(328,181));
+    assert(!render_failed());
     fail_link=2;
     render_warmup_step();
-    assert(!render_lit_ready());
+    assert(!render_lit_ready() && render_failed());
     render_clear_frame();
     assert(!render_lit_ready() && g_rec_draws==0);
     render_shutdown();
     reset_rec();
     assert(!render_init(328,181));
     render_warmup_step();
-    assert(render_lit_ready());
+    assert(render_lit_ready() && !render_failed());
+    render_shutdown();
+    reset_rec();
+    assert(!render_init(328,181));
+    fail_link=2;
+    render_begin_frame();
+    assert(!render_lit_ready() && render_failed());
     render_shutdown();
 }
 static void test_staged_background_warmup(void) {

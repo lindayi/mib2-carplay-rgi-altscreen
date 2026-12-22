@@ -2129,7 +2129,7 @@ public final class CarPlayStartModeGateTest {
         return ((java.util.List<?>)v).size();
     }
 
-    private static CarPlayDSIManager createStockManager(Harness h, IStateHandler stateHandler) throws Exception {
+    private static CarplaySmartphoneProperties createStockProperties(Harness h) throws Exception {
         CarplaySmartphoneProperties props = null;
         for (java.lang.reflect.Constructor<?> c : CarplaySmartphoneProperties.class.getConstructors()) {
             Class<?>[] pt = c.getParameterTypes();
@@ -2142,6 +2142,11 @@ public final class CarPlayStartModeGateTest {
             }
         }
         check(props != null, "createStockManager: constructed CarplaySmartphoneProperties");
+        return props;
+    }
+
+    private static CarPlayDSIManager createStockManager(Harness h, IStateHandler stateHandler) throws Exception {
+        CarplaySmartphoneProperties props = createStockProperties(h);
         CarPlayDSIManager mgr = new CarPlayDSIManager(h.ctx, h.lc, stateHandler, props);
         h.dsiManager = mgr;
         return mgr;
@@ -3024,7 +3029,7 @@ public final class CarPlayStartModeGateTest {
             h.deinitController();
         }
 
-        /* 8. Codex M3 / Claude L5: ConsoleKeyCarPlay.resumeCarPlayScreen() during STARTING
+        /* 8. The diagnostic UI command during STARTING
          *    routes through gate (deferred before activation, fires after activation). */
         {
             final Harness h = new Harness();
@@ -3524,7 +3529,7 @@ public final class CarPlayStartModeGateTest {
             h.deinitController();
         }
 
-        /* 7. Codex rev6 M4: Console resume during STARTING captures pending tel URL sequence so
+        /* 7. The diagnostic UI command during STARTING captures pending tel URL sequence so
          *    when DEVICE ownership consumes tel:123 before activation, no redundant UI(0) fires. */
         {
             final Harness h = new Harness();
@@ -4291,7 +4296,7 @@ public final class CarPlayStartModeGateTest {
 
         /* 7. Codex rev12 M1: starting PAUSED or PAUSED_BY_MUTE under RVC with AUDIO_MEDIA
          *    owner DEVICE uses CarPlayDSIManager's pause-seeded BORROW (NOT CN screen-induced);
-         *    resuming during STARTING must emit audio UNBORROW [4] on all 5 variants. */
+         *    resuming during STARTING must emit audio UNBORROW [4]. */
         for (final ResourceState pauseState : new ResourceState[]{ResourceState.PAUSED, ResourceState.PAUSED_BY_MUTE}) {
             final String resumeReason = (pauseState == ResourceState.PAUSED_BY_MUTE)
                 ? "audio play after mute" : "audio play";
@@ -4396,7 +4401,85 @@ public final class CarPlayStartModeGateTest {
         passed++;
     }
 
+    private static void testFlushingPoiReleaseAndSingleDial() throws Exception {
+        for (int mode=0; mode<4; mode++) {
+            final Harness h = new Harness();
+            StateHandlerImpl state = new StateHandlerImpl(h.ctx);
+            state.init();
+            h.overrideStateHandler = state;
+            h.initController();
+            CarplaySmartphoneProperties properties = createStockProperties(h);
+            Class<?> observerType = Class.forName(
+                "de.audi.app.terminalmode.smartphone.carplay.CarplaySmartphoneProperties$1");
+            java.lang.reflect.Constructor<?> ctor = observerType.getDeclaredConstructor(CarplaySmartphoneProperties.class);
+            ctor.setAccessible(true);
+            final Object observer = ctor.newInstance(properties);
+            final Method accept = observerType.getDeclaredMethod("accept", Object.class);
+            accept.setAccessible(true);
+            TMDevice device = makeDevice("AA:95", SmartphoneManager.SmartphoneType.CARPLAY, true,
+                TMDevice.ConnectionState.ACTIVATING);
+            h.activeDevice = device;
+            h.ctrl.startService(new IDSIAppState[0], new IDSIResource[]{stockCarPlayRes(3,1,mode==1 ? 1 : 0)});
+            if (mode==1) h.ctrl.requestModeChange(new IDSIAppState[0],
+                new IDSIResource[]{stockCarPlayRes(3,2,0)}, "user action");
+            accept.invoke(observer, Boolean.TRUE);
+            TMState call = state.getCurrentState();
+            call.restrictAccessTo(Resource.AUDIO_MEDIA);
+            state.updateState(call);
+            AtomicBoolean ended = new AtomicBoolean();
+            h.onRequestModeChange = () -> {
+                if (ended.compareAndSet(false,true)) {
+                    try { accept.invoke(observer, Boolean.FALSE); }
+                    catch (Exception e) { throw new RuntimeException(e); }
+                }
+            };
+            state.setServiceStatus(true);
+            setConn(device, TMDevice.ConnectionState.ACTIVE);
+            h.dioState = Harness.DIO_READY;
+            h.fireDeviceActivated(device);
+            h.drainTm();
+            h.onRequestModeChange = null;
+            check(ended.get() && audioTransfers(h.sentModes).equals(Arrays.asList(3)),
+                "POI release must wait for the stock live restriction to clear: " + audioTransfers(h.sentModes));
+            if (mode==2) accept.invoke(observer, Boolean.TRUE);
+            if (mode==3) h.ctrl.stopService();
+            TMState end = state.getCurrentState();
+            end.allowAccessTo(Resource.AUDIO_MEDIA);
+            state.updateState(end);
+            h.drainTm();
+            List<Integer> transfers = audioTransfers(h.sentModes);
+            if (mode==0 || mode==1) {
+                check(transfers.equals(mode==0 ? Arrays.asList(3,4) : Arrays.asList(3,4,2)),
+                    "POI release and optional permanent return must preserve order: " + transfers);
+                state.updateState(state.getCurrentState());
+                check(audioTransfers(h.sentModes).equals(transfers), "live replay duplicated a completed return");
+            } else {
+                check(!transfers.contains(4), "old POI release escaped a renewed call or stopped session: " + transfers);
+            }
+            h.deinitController();
+        }
+        Harness h = new Harness();
+        h.initController();
+        TMDevice device = makeDevice("AA:96", SmartphoneManager.SmartphoneType.CARPLAY, true,
+            TMDevice.ConnectionState.ACTIVATING);
+        h.startRvcSession(device);
+        h.activate(device);
+        ((IEventListener)h.ctrl).callNumber("5550100");
+        h.listener.updateMode(new org.dsi.ifc.carplay.Resource[]{
+            new org.dsi.ifc.carplay.Resource(2,2)}, new AppState[0], 1);
+        h.listener.updateMode(new org.dsi.ifc.carplay.Resource[]{
+            new org.dsi.ifc.carplay.Resource(2,2)}, new AppState[0], 1);
+        check(h.sentUi2.equals(Collections.singletonList("tel:5550100")),
+            "one dial must not replay on screen handover: " + h.sentUi2);
+        ((IEventListener)h.ctrl).callNumber("5550100");
+        check(h.sentUi2.equals(Arrays.asList("tel:5550100","tel:5550100")),
+            "a second explicit dial was suppressed");
+        h.deinitController();
+        passed++;
+    }
+
     public static void main(String[] args) throws Exception {
+        testFlushingPoiReleaseAndSingleDial();
         testDump002AndT4Lifecycle();
         testAppOnlyAndCallerMutation();
         testCoalescingMatrix();
