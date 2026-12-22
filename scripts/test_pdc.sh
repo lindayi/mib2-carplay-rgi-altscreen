@@ -22,11 +22,12 @@ mkdir -p "$TEST_DIR/stubs" "$TEST_DIR/test"
 CP="$TEST_DIR/stubs:$PATCH:$STOCK:$LIBS:$ASM"
 "$JDK/bin/javac" -cp "$CP" -d "$TEST_DIR/test" "$PROJECT_DIR/tests/PdcResourcePolicyTest.java" \
     "$PROJECT_DIR/tests/PdcExternalEventsTest.java" "$PROJECT_DIR/tests/OpsAudioDrawerTest.java" \
-    "$PROJECT_DIR/tests/OpsStatusLineTest.java"
+    "$PROJECT_DIR/tests/OpsStatusLineTest.java" "$PROJECT_DIR/tests/PdcHmiThreadTest.java"
 "$JDK/bin/java" -cp "$TEST_DIR/test:$CP" PdcResourcePolicyTest
 "$JDK/bin/java" -cp "$TEST_DIR/test:$CP" PdcExternalEventsTest
 "$JDK/bin/java" -cp "$TEST_DIR/test:$CP" OpsAudioDrawerTest
 "$JDK/bin/java" -cp "$TEST_DIR/test:$CP" OpsStatusLineTest
+"$JDK/bin/java" -cp "$TEST_DIR/test:$CP" PdcHmiThreadTest
 # The isolated PDC tests fake CarPlayApp.active. Also run the real lifecycle
 # worker with only external modules/transport substituted, so disconnect does
 # not depend on a later HMI callback to release the presentation policy.

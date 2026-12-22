@@ -168,7 +168,10 @@ public final class ManeuverChainAudit {
         audit.sendBap.invoke(audit.bridge,s);
         boolean invalidHeadBap=audit.capture.last!=null;
         boolean invalidHeadRenderer=((Boolean)audit.sendRenderer.invoke(audit.bridge,s,Integer.valueOf(0))).booleanValue();
-        check(!invalidHeadBap && !invalidHeadRenderer,"invalid primary slot must not borrow next maneuver");
+        check(invalidHeadBap && invalidHeadRenderer
+            && audit.sender.input[0].mainElement==ManeuverMapper.FOLLOW_STREET
+            && audit.pendingPacket()[2]==RendererMapper.ICON_APPROACH,
+            "invalid primary slot must clear to FOLLOW, not borrow next maneuver");
         audit.reset(); s=new RouteGuidance.State(); s.maneuverCount=0;
         audit.sendBap.invoke(audit.bridge,s);
         check(((ManeuverDescriptor_Status)audit.capture.last).maneuver_1.mainElement==0,"empty route must send NO_SYMBOL");

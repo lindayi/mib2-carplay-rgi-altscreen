@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include <string.h>
 #include "../hook/private111_direct_shm.h"
 
@@ -35,7 +36,7 @@ int main() {
     p111_frame_shm_t *f = (p111_frame_shm_t *)make_fixture("frame.fixture", sizeof(*f));
     h->magic = P111_H264_SHM_MAGIC; h->version = P111_H264_SHM_VERSION;
     f->magic = P111_FRAME_SHM_MAGIC; f->version = P111_FRAME_SHM_VERSION;
-    h->writer_pid = f->writer_pid = 17;
+    h->writer_pid = f->writer_pid = (uint32_t)getpid();
     h->generation = f->generation = 3;
     h->stream_cookie = f->stream_cookie = 42;
     h->active = f->active = 1;
@@ -46,11 +47,14 @@ int main() {
         Private111DirectSource source(false);
         VideoFrame frame;
         assert(source.init() && source.read_frame(&frame));
+        assert(source.current_frame_valid());
         assert(frame.width == 4 && frame.height == 2 && frame.data[0] == 111);
         assert(!source.read_frame(&frame));
         ++f->sequence; h->active = 0;
+        assert(!source.current_frame_valid());
         assert(!source.read_frame(&frame)); /* teardown cannot replay stale decoded data */
         h->active = 1; ++h->generation;
+        assert(!source.current_frame_valid());
         assert(!source.read_frame(&frame)); /* reject mismatched receiver sessions */
         f->generation = h->generation;
         f->stride = 8;
@@ -59,10 +63,17 @@ int main() {
         assert(!source.read_frame(&frame));
         f->frame_bytes = 12;
         assert(source.read_frame(&frame));
+        assert(source.current_frame_valid());
         ++f->sequence; f->current_slot = P111_FRAME_SLOTS;
         assert(!source.read_frame(&frame));
         f->current_slot = 0; ++f->writer_pid;
+        assert(!source.current_frame_valid());
         assert(!source.read_frame(&frame));
+        pid_t child = fork(); assert(child >= 0);
+        if (!child) _exit(0);
+        assert(waitpid(child, NULL, 0) == child);
+        h->writer_pid = f->writer_pid = (uint32_t)child;
+        assert(source.read_frame(&frame) && !source.current_frame_valid());
     }
     munmap(h, sizeof(*h)); munmap(f, sizeof(*f));
     unlink("h264.fixture"); unlink("frame.fixture");

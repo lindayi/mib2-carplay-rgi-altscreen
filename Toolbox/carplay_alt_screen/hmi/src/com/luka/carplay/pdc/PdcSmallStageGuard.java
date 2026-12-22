@@ -20,6 +20,8 @@ package com.luka.carplay.pdc;
 import com.luka.carplay.core.CarPlayApp;
 import com.luka.carplay.framework.Log;
 import de.audi.atip.hmi.HMIService;
+import de.audi.atip.hmi.event.EventDispatcher;
+import de.audi.atip.hmi.event.RunnableEvent;
 import de.audi.atip.hmi.view.Screen;
 import de.audi.atip.hmi.view.IScreenManager;
 import de.esolutions.hmi.widgets.audi.base.AbstractScreenWidget;
@@ -48,6 +50,8 @@ public final class PdcSmallStageGuard {
     private static final int INACTIVE = 0;
     private static final int SHOW_REQUESTED = 1;
     private static final int VISIBLE = 2;
+    private static final int RESET_TIMEOUT = 1;
+    private static final int RESET_DISCONNECT = 2;
 
     /* One volatile state prevents a show/hide reader from observing a mixed
      * pair of booleans on the MMI and TerminalMode dispatcher threads. */
@@ -65,6 +69,25 @@ public final class PdcSmallStageGuard {
     private static int takeoverGeneration;
     private static AbstractScreenWidget protectedScreen;
     private static int protectedScreenOriginalType = -1;
+    private static PendingReset pendingReset;
+
+    private static final class PendingReset implements Runnable {
+        final int generation;
+        int reasons;
+        boolean queued, failed;
+        PendingReset(int generation, int reasons) {
+            this.generation = generation;
+            this.reasons = reasons;
+        }
+        public void run() {
+            synchronized (PdcSmallStageGuard.class) {
+                if (pendingReset != this) return;
+                queued = false;
+                if (resetCurrent(generation, reasons)) reset();
+                else pendingReset = null;
+            }
+        }
+    }
 
     private PdcSmallStageGuard() {}
 
@@ -170,10 +193,10 @@ public final class PdcSmallStageGuard {
         }
     }
 
-    public static synchronized void carPlayDisconnected() {
-        // The lifecycle worker may have waited behind a new activation. Check
-        // again under the same monitor that protects the new OPS interval.
-        if (!CarPlayApp.isActive()) reset();
+    public static void carPlayDisconnected() {
+        int generation;
+        synchronized (PdcSmallStageGuard.class) { generation = showGeneration; }
+        requestReset(generation, RESET_DISCONNECT);
     }
 
     public static synchronized void showRequested(int popupId, HMIService hmiService) {
@@ -299,6 +322,7 @@ public final class PdcSmallStageGuard {
     }
 
     private static void releaseScreen() {
+        pendingReset = null;
         state = INACTIVE;
         showRequestedAt = 0L;
         showGeneration++;
@@ -315,16 +339,69 @@ public final class PdcSmallStageGuard {
                     return;
                 }
 
-                synchronized (PdcSmallStageGuard.class) {
-                    if (generation == showGeneration && state == SHOW_REQUESTED) {
-                        Log.w(TAG, "OPS guard: show request timed out");
-                        reset();
-                    }
-                }
+                requestReset(generation, RESET_TIMEOUT);
             }
         }, "pdc-small-stage-timeout");
         timeout.setDaemon(true);
         timeout.start();
+    }
+
+    private static void requestReset(final int generation, final int reasons) {
+        final PendingReset work;
+        synchronized (PdcSmallStageGuard.class) {
+            if (!resetCurrent(generation, reasons)) return;
+            if (protectedScreen == null) { reset(); return; }
+            if (pendingReset == null || pendingReset.generation != generation)
+                pendingReset = new PendingReset(generation, reasons);
+            work = pendingReset;
+            work.reasons |= reasons;
+            if (work.queued) return;
+            work.queued = true;
+        }
+        try {
+            EventDispatcher dispatcher;
+            synchronized (PdcSmallStageGuard.class) {
+                if (pendingReset != work) return;
+                dispatcher = protectedHmi == null ? null : protectedHmi.getEventDispatcher();
+            }
+            if (dispatcher == null) throw new IllegalStateException("HMI dispatcher unavailable");
+            if (dispatcher.isDispatchThread()) work.run();
+            else dispatcher.postEvent(new RunnableEvent(work));
+        } catch (RuntimeException e) {
+            synchronized (PdcSmallStageGuard.class) {
+                if (pendingReset != work) return;
+                work.queued = false;
+                if (!work.failed) Log.w(TAG, "OPS guard: HMI cleanup unavailable; retry retained");
+                work.failed = true;
+            }
+        }
+    }
+
+    public static void retryPending() {
+        retryPendingReset();
+        OpsAudioDrawerPolicy.retryPending();
+    }
+
+    private static void retryPendingReset() {
+        int generation;
+        int reasons;
+        synchronized (PdcSmallStageGuard.class) {
+            PendingReset work = pendingReset;
+            if (work == null) return;
+            if (!resetCurrent(work.generation, work.reasons)) {
+                pendingReset = null;
+                return;
+            }
+            generation = work.generation;
+            reasons = work.reasons;
+        }
+        requestReset(generation, reasons);
+    }
+
+    private static boolean resetCurrent(int generation, int reasons) {
+        return generation == showGeneration
+            && (((reasons & RESET_TIMEOUT) != 0 && state == SHOW_REQUESTED)
+                || ((reasons & RESET_DISCONNECT) != 0 && !CarPlayApp.isActive()));
     }
 
     private static void protectCurrentCarPlayScreen(HMIService hmiService) {

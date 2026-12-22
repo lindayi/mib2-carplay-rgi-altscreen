@@ -913,9 +913,11 @@ public final class ClusterStateController {
                 return false;
             }
             diag(reason + " -> ctx" + context);
-            Method rate = dm.getClass().getMethod("setUpdateRate",
-                new Class[]{Integer.TYPE, Integer.TYPE});
-            if (context == CTX_STOCK)
+            Method rate = null;
+            if (usesMostEncoderRate())
+                rate = dm.getClass().getMethod("setUpdateRate",
+                    new Class[]{Integer.TYPE, Integer.TYPE});
+            if (rate != null && context == CTX_STOCK)
                 rate.invoke(dm, new Object[]{new Integer(TERMINAL_CLUSTER), new Integer(0)});
             try {
                 if (!writerStillCurrent()) return false;
@@ -923,13 +925,22 @@ public final class ClusterStateController {
                     new Integer(context), new Integer(TERMINAL_CLUSTER), null
                 });
             } finally {
-                rate.invoke(dm, new Object[]{new Integer(TERMINAL_CLUSTER), new Integer(30)});
+                if (rate != null)
+                    rate.invoke(dm, new Object[]{new Integer(TERMINAL_CLUSTER), new Integer(30)});
             }
             return true;
         } catch (Throwable t) {
             diag("ERROR switch ctx" + context + " failed: " + describe(t));
             return false;
         }
+    }
+
+    /* Stock MU1316 and Luka e085d2da leave the unused MOST encoder alone on FPK. */
+    private static boolean usesMostEncoderRate() {
+        try {
+            IFrameworkAccess fw = frameworkAccess;
+            return fw == null || fw.getSysConst(541) != 2;
+        } catch (Throwable unavailable) { return true; }
     }
 
     private static boolean verifyContext(Object dm, int desired, String reason) {

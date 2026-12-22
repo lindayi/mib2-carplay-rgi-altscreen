@@ -25,6 +25,7 @@
 
 #include <pthread.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -102,13 +103,35 @@ size_t tel_build_status(uint8_t* out, size_t out_max, bool on) {
 
 /* ---------------- parser ---------------- */
 
+static size_t utf8_scalar_len(const uint8_t* src, size_t remaining) {
+    uint8_t lead = src[0];
+    if (lead < 0x80) return lead ? 1 : 0;
+    if (lead < 0xc2 || lead > 0xf4) return 0;
+    size_t width = lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+    if (width > remaining) return 0;
+    uint8_t second = src[1];
+    if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second >= 0xa0) ||
+        (lead == 0xf0 && second < 0x90) || (lead == 0xf4 && second >= 0x90))
+        return 0;
+    for (size_t i = 1; i < width; i++)
+        if ((src[i] & 0xc0) != 0x80) return 0;
+    return width;
+}
+
 static void copy_str(char* dst, const iap2_tlv_t* t) {
-    size_t n = t->value_len, i;
-    if (n >= TEL_TEXT_MAX) n = TEL_TEXT_MAX - 1;
-    if (n) memcpy(dst, t->value, n);    /* an empty string TLV has no value pointer */
+    size_t limit = t->value_len < TEL_TEXT_MAX ? t->value_len : TEL_TEXT_MAX - 1;
+    size_t n = 0;
+    /* A partial or malformed scalar can make J9 discard the rest of the text frame. */
+    while (n < limit) {
+        uint8_t b = t->value[n];
+        if (!b) break;
+        size_t width = utf8_scalar_len(t->value + n, limit - n);
+        if (!width) break;
+        if (width == 1 && (b < 32 || b == 127)) dst[n] = ' ';
+        else memcpy(dst + n, t->value + n, width);
+        n += width;
+    }
     dst[n] = 0;
-    for (i = 0; dst[i]; i++)            /* one bus text line per value */
-        if (dst[i] == '\r' || dst[i] == '\n') { dst[i] = 0; break; }
 }
 
 static uint64_t be_n(const uint8_t* p, size_t n) {
@@ -270,18 +293,64 @@ static void add_list(bus_text_builder_t* b, const char* p, const tel_entry_t* e,
 /* Running lists; the sticky frame always carries both. */
 static tel_lists_t tel_last;
 
-static void publish_lists(const tel_lists_t* upd) {
+#define TEL_LIST_PENDING_TIMEOUT_MS 500u
+typedef struct {
+    bool active;
+    uint8_t target;
+    uint32_t received_mask;
+    uint64_t deadline_ms;
+} tel_list_pending_t;
+static tel_list_pending_t tel_pending_recents, tel_pending_favorites;
+
+static uint64_t tel_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+static void update_list_pending(tel_list_pending_t* p, const tel_list_t* u, uint64_t now_ms) {
+    if (!now_ms) { p->active = false; return; }
+    if (u->count_set) {
+        p->target = (uint8_t)(u->count < TEL_LIST_MAX ? u->count : TEL_LIST_MAX);
+        p->received_mask = 0;
+        p->active = true;
+        p->deadline_ms = now_ms + TEL_LIST_PENDING_TIMEOUT_MS;
+    }
+    if (!p->active) return;
+    for (size_t i = 0; i < u->n; i++)
+        if (u->e[i].index < p->target) p->received_mask |= 1u << u->e[i].index;
+    uint32_t full_mask = p->target ? (1u << p->target) - 1u : 0u;
+    if (p->received_mask == full_mask || now_ms >= p->deadline_ms) p->active = false;
+}
+
+static void emit_lists_locked(void) {
     bus_text_builder_t b;
-    pthread_mutex_lock(&tel_lock);
-    if (!upd) memset(&tel_last, 0, sizeof(tel_last));
-    else tel_merge_lists(&tel_last, upd);
-    if (bus_text_begin_heap(&b, "telephony", BUS_TEXT_BUILDER_DEFAULT_CAP * 4) == HOOK_OK) {
+    if (bus_text_begin_heap(&b, "telephony", BUS_TEXT_BUILDER_DEFAULT_CAP * 8) == HOOK_OK) {
         add_list(&b, "r", tel_last.recents.e, tel_last.recents.n, true);
         add_list(&b, "f", tel_last.favorites.e, tel_last.favorites.n, false);
         bus_send_text(EVT_TEL_LISTS, BUS_FLAG_STICKY, &b);
     }
     LOG_INFO(LOG_MODULE, "lists: recents=%u favorites=%u",
              (unsigned)tel_last.recents.n, (unsigned)tel_last.favorites.n);
+}
+
+static void publish_lists(const tel_lists_t* upd) {
+    uint64_t now_ms = tel_monotonic_ms();
+    pthread_mutex_lock(&tel_lock);
+    if (!upd) {
+        memset(&tel_last, 0, sizeof(tel_last));
+        memset(&tel_pending_recents, 0, sizeof(tel_pending_recents));
+        memset(&tel_pending_favorites, 0, sizeof(tel_pending_favorites));
+    } else {
+        tel_merge_lists(&tel_last, upd);
+        update_list_pending(&tel_pending_recents, &upd->recents, now_ms);
+        update_list_pending(&tel_pending_favorites, &upd->favorites, now_ms);
+        if (tel_pending_recents.active || tel_pending_favorites.active) {
+            pthread_mutex_unlock(&tel_lock);
+            return;
+        }
+    }
+    emit_lists_locked();
     pthread_mutex_unlock(&tel_lock);
 }
 
@@ -376,6 +445,19 @@ static void request_lists(void) {
     }
 }
 
+static void tel_periodic_tick(void) {
+    request_lists();
+    uint64_t now_ms = tel_monotonic_ms();
+    pthread_mutex_lock(&tel_lock);
+    bool pending = tel_pending_recents.active || tel_pending_favorites.active;
+    if (tel_pending_recents.active && (!now_ms || now_ms >= tel_pending_recents.deadline_ms))
+        tel_pending_recents.active = false;
+    if (tel_pending_favorites.active && (!now_ms || now_ms >= tel_pending_favorites.deadline_ms))
+        tel_pending_favorites.active = false;
+    if (pending && !tel_pending_recents.active && !tel_pending_favorites.active) emit_lists_locked();
+    pthread_mutex_unlock(&tel_lock);
+}
+
 static bool tel_on_message(hook_context_t* ctx, const iap2_frame_t* f) {
     if (ctx->direction == MSG_DIR_OUTGOING && f->msgid == MSG_START_CALL_STATE) {
         pthread_mutex_lock(&tel_lock);
@@ -439,5 +521,5 @@ const hook_module_def_t tel_module_def = {
     .on_state = tel_on_state,
     .on_init = tel_init,
     .on_shutdown = tel_shutdown,
-    .on_tick = request_lists,
+    .on_tick = tel_periodic_tick,
 };

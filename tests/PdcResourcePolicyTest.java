@@ -314,6 +314,12 @@ public final class PdcResourcePolicyTest {
         }
     }
     static class Fixture {
+        de.audi.atip.hmi.event.EventDispatcher dispatcher = proxy(
+            de.audi.atip.hmi.event.EventDispatcher.class, (name,args) -> {
+                if (name.equals("isDispatchThread")) return true;
+                if (name.equals("postEvent")) { ((de.audi.atip.hmi.event.ATIPEvent)args[0]).dispatch(); return null; }
+                throw new AssertionError("unexpected dispatcher call " + name);
+            });
         final AbstractScreenWidget carplay = new AbstractScreenWidget(3200000);
         Screen current = carplay;
         Screen connected = carplay;
@@ -331,6 +337,7 @@ public final class PdcResourcePolicyTest {
         final Property device = props.createProperty("device", new TMDevice(
             new TMDeviceID("fixture", SmartphoneManager.SmartphoneType.CARPLAY)));
         final HMIService hmi = proxy(HMIService.class, (name,args) -> {
+            if (name.equals("getEventDispatcher")) return dispatcher;
             if (name.equals("getRootWindow")) return proxy(IRootWindow.class, (n,a) -> current);
             if (name.equals("getScreenManager")) return screenManager;
             throw new AssertionError("unexpected HMI call " + name);

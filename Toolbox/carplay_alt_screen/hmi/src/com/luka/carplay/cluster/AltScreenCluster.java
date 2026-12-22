@@ -359,7 +359,8 @@ public final class AltScreenCluster {
                 if ((pending & ROUTE) != 0) { pending &= ~ROUTE; revision++; }
                 return;
             }
-            boolean newSource = oldSource != null && sourceName != null && !oldSource.equals(sourceName);
+            boolean newSource = oldSource != null && oldSource.length() != 0
+                && sourceName != null && !oldSource.equals(sourceName);
             if (!wasSettled || routeGeneration != oldGeneration || newSource) {
                 pending |= ROUTE;
                 revision++;

@@ -35,6 +35,7 @@ CLASSPATH="$PATCH_JAR:$STOCK_FINAL:$TOOLS_DIR/libs/org.osgi.framework-1.10.0.jar
     "$PROJECT_DIR/tests/RendererViewportTest.java" \
     "$PROJECT_DIR/tests/ClusterKdkSyncTest.java" \
     "$PROJECT_DIR/tests/AltScreenContextTest.java" \
+    "$PROJECT_DIR/tests/ManeuverPresentationUpdateTest.java" \
     "$PROJECT_DIR/tests/AltScreenPlacementTest.java" \
     "$PROJECT_DIR/tests/OemMapStartupGateTest.java" \
     "$PROJECT_DIR/tests/ClusterKdkBapChainTest.java" \
@@ -69,6 +70,8 @@ CLASSPATH="$PATCH_JAR:$STOCK_FINAL:$TOOLS_DIR/libs/org.osgi.framework-1.10.0.jar
 "$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" RendererViewportTest
 "$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" ClusterKdkSyncTest
 "$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" AltScreenContextTest
+"$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" AltScreenContextTest 2
+"$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" com.luka.carplay.routeguidance.ManeuverPresentationUpdateTest
 "$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" AltScreenPlacementTest
 "$JDK_DIR/bin/java" -Xverify:all -cp "$TEST_DIR:$CLASSPATH" com.luka.carplay.core.OemMapStartupGateTest
 "$JDK_DIR/bin/java" -Xverify:none -cp "$TEST_DIR:$CLASSPATH" ClusterKdkBapChainTest

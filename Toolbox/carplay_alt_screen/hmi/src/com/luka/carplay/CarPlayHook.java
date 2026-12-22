@@ -69,6 +69,7 @@ public final class CarPlayHook {
                 requestedContext = (IContext)context;
             ensureLifecycleWorker();
         }
+        startRgiRuntimeMonitor();
         Log.i(TAG, "transport up (bus always-on) build=" + CarPlayApp.BUILD_ID);
     }
 
@@ -443,6 +444,7 @@ public final class CarPlayHook {
     }
 
     public static void pollRgiRuntime() {
+        PdcSmallStageGuard.retryPending();
         synchronized (RGI_LOCK) { pollRgiRuntimeNow(); }
     }
 
@@ -493,19 +495,21 @@ public final class CarPlayHook {
     }
 
     private static void startRgiRuntimeMonitor() {
-        if (rgiRuntimeMonitor != null && rgiRuntimeMonitor.isAlive()) return;
-        rgiRuntimeMonitor = new Thread(new Runnable() {
-            public void run() {
-                while (true) {
-                    try { pollRgiRuntime(); }
-                    catch (Throwable t) { Log.e(TAG, "RGI runtime monitor: " + t); }
-                    sleep(200);
+        synchronized (LIFECYCLE_QUEUE) {
+            if (rgiRuntimeMonitor != null && rgiRuntimeMonitor.isAlive()) return;
+            rgiRuntimeMonitor = new Thread(new Runnable() {
+                public void run() {
+                    while (true) {
+                        try { pollRgiRuntime(); }
+                        catch (Throwable t) { Log.e(TAG, "RGI runtime monitor: " + t); }
+                        sleep(200);
+                    }
                 }
-            }
-        }, "carplay-rgi-lifecycle");
-        rgiRuntimeMonitor.setDaemon(true);
-        try { rgiRuntimeMonitor.start(); }
-        catch (Throwable t) { rgiRuntimeMonitor = null; Log.e(TAG, "runtime monitor start failed: " + t); }
+            }, "carplay-rgi-lifecycle");
+            rgiRuntimeMonitor.setDaemon(true);
+            try { rgiRuntimeMonitor.start(); }
+            catch (Throwable t) { rgiRuntimeMonitor = null; Log.e(TAG, "runtime monitor start failed: " + t); }
+        }
     }
 
     private static void sleep(int ms) {

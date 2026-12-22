@@ -25,6 +25,27 @@ extern int altscreen_runtime_wait_ready(unsigned timeout_ms)
 #define ALT111_BOOTSTRAP_WIDTH 1440u
 #define ALT111_BOOTSTRAP_HEIGHT 542u
 
+static volatile int cluster_night = -1;
+static volatile unsigned cluster_night_guard;
+static uint32_t cluster_night_epoch;
+static void *cluster_night_receiver;
+int alt_cluster_night_mode(void) {
+    int value = __sync_fetch_and_add(&cluster_night, 0);
+    return value < 0 ? -1 : value & 1;
+}
+static void publish_cluster_night(int mode, uint32_t epoch, void *receiver) {
+    while (__sync_lock_test_and_set(&cluster_night_guard, 1u)) usleep(1);
+    int accept = receiver ? alt_ui_session_is_latest(receiver, epoch) :
+        epoch == altscreen_ui_session_generation() &&
+        !(cluster_night >= 2 && alt_ui_session_is_latest(cluster_night_receiver, cluster_night_epoch));
+    if (accept) {
+        cluster_night_epoch = epoch;
+        cluster_night_receiver = receiver;
+        __sync_lock_test_and_set(&cluster_night, mode | (receiver ? 2 : 0));
+    }
+    __sync_lock_release(&cluster_night_guard);
+}
+
 static volatile uint32_t g_alt_advertised_width;
 static volatile uint32_t g_alt_advertised_height;
 static volatile int g_alt_advertised_geometry_provisional;
@@ -419,6 +440,19 @@ static int set_i64(cf_obj dict, const char *key, int64_t v) {
     return ok;
 }
 
+/* Stock property seeding plus UUID-scoped updates, as in Allemon 48eb0ebd. */
+static void note_cluster_night(const void *value) {
+    int mode;
+    int64_t number;
+    void **yes = (void **)p1404_stock_symbol_named("kCFBooleanTrue");
+    void **no = (void **)p1404_stock_symbol_named("kCFBooleanFalse");
+    if (value && yes && value == *yes) mode = 1;
+    else if (value && no && value == *no) mode = 0;
+    else if (value && alt_cf_int64(value, &number)) mode = number != 0;
+    else return;
+    publish_cluster_night(mode, altscreen_ui_session_generation(), NULL);
+}
+
 static cf_obj rect_dict(uint32_t w, uint32_t h, uint32_t x, uint32_t y) {
     cf_obj d;
     if (!cf_dict_create_mutable) return NULL;
@@ -780,7 +814,7 @@ void *alt_build_cluster_display(void) {
     uint32_t width = 0, height = 0;
     uint32_t physical_width, physical_height;
     struct alt_safe_rect cluster_safe;
-    cf_obj dict = NULL, areas = NULL, adjacent = NULL, vs = NULL;
+    cf_obj dict = NULL, areas = NULL, adjacent = NULL, vs = NULL, properties = NULL;
     int layout_known = 0;
     int two_area_capable = 0;
     int initial_view_area = 0;
@@ -853,9 +887,24 @@ void *alt_build_cluster_display(void) {
                                            DISPLAY_FEATURE_HIGH_FIDELITY_TOUCH) ||
         !set_i64(dict, "primaryInputDevice", PRIMARY_INPUT_KNOBS)) goto fail;
 
+    if (alt_cluster_night_mode() >= 0 &&
+        !set_i64(dict, "nightMode", alt_cluster_night_mode())) goto fail;
     vs = cf_str_new(d->uuid, -1);
     if (!vs || !cf_dict_set_cstr_obj(dict, "uuid", vs)) goto fail;
     cf_release_safe(vs); vs = NULL;
+    /* Luka 98610818: distinguish the physical instrument-cluster panel from
+     * a second center-console screen, without changing its geometry. */
+    if (!cf_array_create_mutable || !cf_array_append || !cf_array_count) goto fail;
+    properties = cf_array_create_mutable(NULL, 2, NULL, NULL);
+    if (!properties) goto fail;
+    vs = cf_str_new("Instrument Cluster", -1);
+    if (!vs) goto fail;
+    cf_array_append(properties, vs); cf_release_safe(vs); vs = NULL;
+    vs = cf_str_new("showsInstruments", -1);
+    if (!vs) goto fail;
+    cf_array_append(properties, vs); cf_release_safe(vs); vs = NULL;
+    if (cf_array_count(properties) != 2 || !cf_dict_set_cstr_obj(dict, "properties", properties)) goto fail;
+    cf_release_safe(properties); properties = NULL;
 
     alt_resolve_cluster_safe_area(
         d->width_pixels, d->height_pixels, &cluster_safe);
@@ -934,6 +983,7 @@ void *alt_build_cluster_display(void) {
                   PRIMARY_INPUT_KNOBS, cf_dict_count ? cf_dict_count(dict) : 0u);
     return dict;
 fail:
+    cf_release_safe(properties);
     cf_release_safe(vs);
     cf_release_safe(adjacent);
     cf_release_safe(areas);
@@ -1066,6 +1116,7 @@ static int alt_send_cluster_event_impl(void *receiver, void *stream,
     else if (event_kind == ALT111_EVENT_FORCE_KEYFRAME ||
              event_kind == ALT111_EVENT_RECOVERY_KEYFRAME) type_name = "forceKeyFrame";
     else if (event_kind == ALT111_EVENT_STOP_UI) type_name = "stopUI";
+    else if (event_kind == ALT111_EVENT_NIGHT_MODE) type_name = "setNightMode";
     else return -1;
 
     /* CF bindings were published by the one-shot initialization worker before
@@ -1082,6 +1133,8 @@ static int alt_send_cluster_event_impl(void *receiver, void *stream,
     if (!command || !params || !type || !uuid) goto done;
     if (!cf_dict_set_cstr_obj(command, "type", type) ||
         !cf_dict_set_cstr_obj(params, "uuid", uuid)) goto done;
+    if (event_kind == ALT111_EVENT_NIGHT_MODE &&
+        ((card_mode != 0 && card_mode != 1) || !set_i64(params, "nightMode", card_mode))) goto done;
     if (event_kind == ALT111_EVENT_SHOW_UI) {
         if (card_mode < 0) card_mode = alt_phone_card_mode();
         map_url = selected_url;
@@ -1097,7 +1150,7 @@ static int alt_send_cluster_event_impl(void *receiver, void *stream,
     ctx->stream = stream;
     ctx->generation = generation;
     ctx->event_kind = event_kind;
-    ctx->event_value = event_kind == ALT111_EVENT_SHOW_UI ? card_mode : -1;
+    ctx->event_value = event_kind == ALT111_EVENT_SHOW_UI || event_kind == ALT111_EVENT_NIGHT_MODE ? card_mode : -1;
     ctx->event_seq = event_seq;
     ctx->refs = 2; /* submit path plus callback path */
     if (bootstrap || event_kind == ALT111_EVENT_STOP_UI) {
@@ -1128,6 +1181,12 @@ done:
         alt111_event_context_release(ctx);
     }
     return rc;
+}
+
+int alt_send_cluster_night(void *receiver, void *stream, uint32_t generation,
+                           uint32_t seq, int mode) {
+    return alt_send_cluster_event_impl(receiver, stream, generation,
+        ALT111_EVENT_NIGHT_MODE, 0, seq, mode, NULL);
 }
 
 int alt_send_cluster_event(void *receiver, void *stream, uint32_t generation,
@@ -1849,6 +1908,7 @@ void *AirPlayReceiverServerPlatformCopyProperty(void *a0, unsigned a1, void *a2,
     r = real_server_copy(a0, a1, a2, a3, a4);
     if (!p1404_identity_ok) return r;
     obs_call("ServerPlatformCopyProperty", a0, lr, (long)r);
+    if (name_is((cf_obj)a2, "nightMode", scratch, sizeof(scratch))) note_cluster_night(r);
     if (name_is((cf_obj)a2, "features", scratch, sizeof(scratch))) {
         int64_t stock = 0;
         if (alt_cf_int64(r, &stock))
@@ -1885,6 +1945,7 @@ void *AirPlayReceiverSessionPlatformCopyProperty(void *a0, unsigned a1, void *a2
     r = real_session_copy(a0, a1, a2, a3, a4);
     if (!p1404_identity_ok) return r;
     obs_call("SessionPlatformCopyProperty", a0, lr, (long)r);
+    if (name_is((cf_obj)a2, "nightMode", scratch, sizeof(scratch))) note_cluster_night(r);
     if (name_is((cf_obj)a2, "displays", scratch, sizeof(scratch)) && r) {
         alt_note_displays_container("info-stock", r);
         if (alt_runtime_negotiation_ready("session-displays") &&
@@ -1894,6 +1955,17 @@ void *AirPlayReceiverSessionPlatformCopyProperty(void *a0, unsigned a1, void *a2
         }
     }
     return r;
+}
+
+int AirPlayReceiverSessionSetNightMode(void *session, int night, void *completion, void *context) {
+    typedef int (*set_night_fn)(void *, int, void *, void *);
+    set_night_fn real = (set_night_fn)p1404_stock_symbol_named("AirPlayReceiverSessionSetNightMode");
+    if (!real) return -6700;
+    int rc = real(session, night, completion, context);
+    uint32_t epoch = alt_ui_session_epoch(session);
+    if (!rc && p1404_identity_ok && epoch)
+        publish_cluster_night(night ? 1 : 0, epoch, session);
+    return rc;
 }
 
 void *AirPlayReceiverSessionScreen_CopyDisplaysInfo(void *a0, int *a1) {

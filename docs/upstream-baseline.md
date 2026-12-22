@@ -124,6 +124,136 @@ the remaining replaced files for manual review.
 
 ## Updating the baseline
 
+### 2026-12-12 compatible Luka correctness ports
+
+The owner approved the applicable fixes from Luka main
+`a76f46935a3047b9b3c1928cd58731a80218fbf7`. Allemon `396ae65f` and
+yuedizhibo `bab2b658` are unchanged. This is a selected source port; the
+yuedizhibo baseline pin, settings schema and installer remain unchanged.
+
+| Upstream change | Local integration |
+| --- | --- |
+| `c4559ec5`, `11eebae4`, `6552c59c` route/cache fixes | Serialize route/slot updates, disconnect and the final sticky snapshot under the existing debounce lock. A timed-out stop clears cached route fields as well as notifying Java. Preserve local timezone, duration receipt, provider binding and generation rules. |
+| `c4559ec5`, `6552c59c` text fixes | Use scalar-safe UTF-8 clipping in route parsing and newline expansion, including exit-info previews. Phone control characters become spaces instead of cutting off the rest of a label. |
+| Split phone lists and larger text | Coalesce count/entry fragments with the upstream bounded pending window. The existing framework tick handles expiry and subscription retry; no second timer registry is added. Keep the Java/DSI call-state owner and stock emergency/service actions. Native text capacity is 128 bytes with a matching larger list builder. |
+| `6a044c85`, `6552c59c` parking HMI dispatch | Queue timeout/disconnect screen restoration and APS drawer writes on Audi's HMI event thread. Reject old generations and obsolete drawer instances. The existing resident monitor retries failed submissions, including after disconnect; never fall back to worker-side widget writes. The drawer uses its own Audio framework, including outside CarPlay. |
+| `4a4e6abd`, `7a3856cd` BAP corrections | Publish the destination POI label, clear it during teardown, use the unknown mode for absent arrival time and bound media times. Use the upstream single-picture provider, with active/focus guards on both request overloads and explicit empty/reset handling. Keep stock-media cache replay and the separate passive-card receipt contract. |
+| `6962e79b` artwork/renderer fixes | Add supported EXIF rotations and filtered resizing. Clean up failed FXAA allocation and keep flag material/program ordering correct. No plane geometry, overlay owner or asset pack changes. |
+
+Regression coverage now includes the production native snapshot listing into
+Java: reserved empty heads, same-version field withdrawal, empty records and
+head-distance clearing. It also covers real HMI events, name-only listener/worker
+dialing, source-extracted night-worker selection/dispatch with the production
+result handler, advertised theme properties, and a producer retiring after real
+host GLES initialization but before the first swap.
+
+The one resident monitor starts with the always-on transport. Its UI retries
+also cover cold boot without CarPlay and Master Off; it does not start CarPlay
+features in those states. Timeout and disconnect cleanup remain independent
+when coalesced, so a reconnect cannot discard an expired, unconfirmed OPS show.
+
+Hidden preview/timing, FctID 19/20 presentation changes, AppLinks, Waze,
+destination sharing, native wireless and audio/amp work remain separate feature
+decisions. The new native call-state pipeline is not layered over our existing
+DSI call owner. Upstream's warm-reconnect shortcut `c78ec2e1` was withdrawn by
+`6552c59c`; the final net decoder change is logging only and is not ported as an
+M2 Pro fix. Host checks do not establish parked-vehicle behavior.
+
+### 2026-12-09 upstream assessment and M2 Pro startup
+
+Initial comparison against local `dd4531c3` and the October runtime package
+`285d530e`. The owner then approved combining startup repairs with compatible
+guidance, media/contact and day/night ports. The candidate below is a separate
+source change, not a claim that the car or SD has been updated.
+
+#### Combined candidate
+
+The yuedizhibo baseline pin stays at Fix1. The selected Luka/Allemon ports are
+explicit additions, not a claim of wholesale parity with either moving main.
+
+| Port | Candidate implementation |
+| --- | --- |
+| Luka `e085d2da` | `ClusterStateController` leaves encoder rate untouched for `sysConst(541)==2`; the existing non-2/unknown rate path and sole context writer remain. |
+| Local late-start correction | Recovery and normal startup share two-frame evidence. Receiver/generation/cookie changes and inactive/dead producers invalidate the cached frame. No stale ready-file shortcut or phone disconnect is added. |
+| Luka native RGI through `ca5d158c` | Stage maneuver/lane events received before their route snapshot; retain source-bound staging, clear head-specific distance, and publish complete cached maneuver records. Keep local destination timezone, receipt timestamp, generation and serialized stop enqueue. The unused newer-framework RESYNC callback is not introduced. |
+| Luka `e253b98f` / `31984a76` | The shared `ManeuverPresentation` resolves only the current instruction for HUD and renderer. Full records clear omitted fields; unknown current instructions show Follow instead of leaving an old turn. Keep always-real/approach choice, footer, cards, text-only mode and current renderer protocol. |
+| Luka `61d87dfc` / `3567de1f` | UTF-8 scalar-safe phone text, emoji-cleaned cockpit labels and raw-name-aware ambiguous dial refusal. The exact-MU1316 constructors, receiver-gated action worker and bounded lists remain. Unsupported handle dialing is not added. |
+| Luka `1a3836a3` behavior | Clear owned now-playing output/cache when CarPlay leaves, without clearing a replacement source. Fence queued artwork by metadata/session generation while retaining stock-media cache replay for early or same-CRC artwork. |
+| Allemon `48eb0ebd` behavior | Advertise known cluster night mode and send UUID-addressed updates from the existing native stream worker. Coalesce changes, fence acknowledgements and bound retries; no global theme-toggle kick or new GEM preference store. |
+| Luka `98610818` | Add `Instrument Cluster` / `showsInstruments` panel properties without changing canvas, safe areas or placement. |
+
+Luka's `dad5521f` artwork label fix depends on its newer native track-claim/URL
+pipeline. Our native decoder does not store those labels. That pipeline is not
+replaced: keep the current PNG CRC, generation-fenced publication, receipt replay
+and passive-card old-art withdrawal. The stock media tab retains its existing
+cached-art behavior; it cannot bind artwork to a phone track ID that this transport
+does not supply. The compatible departure clear is addressed at the existing Java
+presentation boundary. Likewise, existing
+NavigationJobs restoration, absent-junction handling and local-time recents are
+retained rather than duplicated.
+
+Vehicle checks must include direct navigation-app switches and day/night changes
+after leaving and returning to main-screen CarPlay. Maneuver/lane packets do not
+identify their provider; records published with the current route are not carried
+into another provider's route. Interleaved app-switch packet order remains
+unverified. Live night updates require the newest registered, non-closing
+receiver. A car-wide property seed can initialize the theme before a receiver
+exists; it cannot overwrite that receiver's live value. Sends retain the
+existing main-video readiness fence. Stock call timing before
+registration or during Main110 retirement also remains unverified.
+
+Native wireless, audio processing, cursor/console controls, geometry/GEM variants,
+branding and other-hardware ports remain out of this candidate. No runtime
+preference schema, installer variant or firmware-file transform is added.
+
+| Upstream | Fetched head | Delta from our reference |
+| --- | --- | --- |
+| Allemon | `396ae65f4a552f48f69cfd7f1919f687d11288b8` | Main has moved to source V3.8 Fix1, plus night synchronization, geometry/card behavior, GEM settings/defaults and startup artwork. |
+| yuedizhibo | `bab2b658c3ef1ea11ba2686499bf38ce032fd609` | Since `652448d`, only README/gitignore and another vehicle's test report changed. No Toolbox runtime delta; latest published release remains V3.8 Fix1. |
+| Luka | `613ae7b18d28814248d3f58940330480a3c1b145` | 264 commits after `a63d5474`, with a large consolidation and new audio/native-wireless/input stacks. This is not a safe blanket cherry-pick or replacement of our single-owner integration. |
+
+The owner confirms the October package was installed and the M2 Pro adapter works
+when connected after the native Audi map is ready. Early cold-boot connection
+can freeze/blacken the cluster while main CarPlay/audio continue. Replugging
+recovers it. See [startup evidence and fix priorities](input/m2-pro-startup.md).
+
+| Priority / decision | Candidate | Integration assessment |
+| --- | --- | --- |
+| First: startup | Luka `e085d2da`, skip encoder-rate writes on `sysConst(541)==2` | Our retained vehicle log has that value; exact stock MU1316 bypasses rate updates on this branch. Port the condition into `ClusterStateController`, not a second context owner. The owner's failure cause remains unconfirmed. |
+| First: startup | Local duplicate first-frame gate | Production-main host probe accepts a two-frame recovery burst but waits for another two before display creation. Preserve current-session freshness through startup; do not reintroduce the withdrawn yuedizhibo PR62 wholesale. |
+| Next: guidance correctness | Luka `ca5d158c`, `e253b98f`, `31984a76` | Packet-order handling and one active maneuver snapshot for HUD/renderer are worth adapting. Our native parser still rejects a maneuver before the first route snapshot. Preserve local destination-timezone/duration fields, lower-bar-only mode, cards and teardown ownership. |
+| Next: media/calls | Luka `dad5521f`, `1a3836a3`, `61d87dfc`, `3567de1f` | Title/artist deltas, clear-on-departure and readable/disambiguated contact names are useful. Their current media pipeline is newer than ours; port the coherent behavior and tests, not one late commit without prerequisites. Preserve local track/artwork-generation rules. |
+| Worth a scoped port | Allemon `48eb0ebd`, cluster-specific night mode | Better than its old global day/night toggle kick. Use our generation-fenced native queue; do not add another settings store or copy its busy-thread/drop-new-update behavior as-is. |
+| Worth evaluating | Luka `98610818`, `showsInstruments` capability | Intended to correct Apple Maps cluster versus center-screen behavior. Our advertisement currently lacks this property. Requires combined Identify/display-dictionary fixtures and an app trial; not a known M2 Pro boot fix. |
+| Compare, do not duplicate | Luka `8a6b2204`, `e9e12915`, `8bc44f0a`, recent-call local time | We already have NavigationJobs restoration, serialized route-zero enqueue, absent-junction handling and HU-local recents. Check remaining upstream differences rather than replacing these adapters and losing local fixes. |
+| Needs a policy choice | Allemon SMALL keep/behind-dial card, safe-area/shift controls and owner defaults | These change the accepted geometry, View behavior or preference ownership. Keep normal-MMI/VC controls and one settings schema. Do not silently import GEM writers or switch the accepted SMALL policy. |
+| Separate feature decision | Luka native wireless, touch cursor, console-key remapping, audio/upmix and vehicle data | Potential future work, not an M2 Pro startup patch. Native wireless adds daemon/driver/network/pairing changes; the user already has a working external adapter. Audio/input additions need their own hardware, UX and rollback decisions. |
+| Do not adopt here | Startup branding, other-model/Android Auto/dongle-firmware ports | Outside the current scope or contrary to retained policy. |
+
+Open proposals were also checked:
+
+- Allemon's checksum PR
+  [Allemon/mib2-carplay-rgi-altscreen#7](https://github.com/Allemon/mib2-carplay-rgi-altscreen/pull/7)
+  is already covered locally. Its still-open night PR
+  [Allemon/mib2-carplay-rgi-altscreen#14](https://github.com/Allemon/mib2-carplay-rgi-altscreen/pull/14)
+  is not the final main-branch night implementation.
+- [yuedizhibo/MHI2Q-CarPlay-AltScreen#90](https://github.com/yuedizhibo/MHI2Q-CarPlay-AltScreen/pull/90)
+  moves the FULL card safe-area top from 72 to 88, adds geometry checks and keeps
+  SMALL unchanged. It changes presentation, not cold-start recovery.
+  [yuedizhibo/MHI2Q-CarPlay-AltScreen#77](https://github.com/yuedizhibo/MHI2Q-CarPlay-AltScreen/pull/77)
+  adds opt-in SSH/internal-volume installation; it needs adaptation to our
+  unit-bound transaction and recovery contract, not direct script replacement.
+- Luka's existing layout/mode/context PRs still compete with our selected owners.
+  Waze OCR/card proposals are separate features. Its
+  [V851SE dongle port](https://github.com/luka-dev/mib2q-carplay-rgi/pull/142)
+  targets different hardware, not M2 Pro. The
+  [offline-build mount fix](https://github.com/luka-dev/mib2q-carplay-rgi/pull/156)
+  targets a native-wireless builder we do not use.
+
+This is a selected source/issue assessment, not an audit of every upstream line.
+The owner approved one candidate for the compatible batch above. Keep its change
+map and distinguish host results from the next parked vehicle comparison.
+
 ### 2026-10-27 compatible Luka ports
 
 The owner approved including and enabling all three performance features in the

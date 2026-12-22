@@ -28,6 +28,19 @@ static const unsigned kDecodedStallHeartbeatPolls = 1000u;
 static const char kBuildId[] =
     "carplay-private111-mu1316-source-v3.8-fix1-java-placement";
 
+struct StartupFrames {
+    unsigned count;
+    uint32_t writer, generation, cookie;
+    StartupFrames() : count(0), writer(0), generation(0), cookie(0) {}
+    void observe(const Private111DirectSource &source) {
+        if (writer != source.writer_pid() || generation != source.generation() ||
+            cookie != source.stream_cookie()) count = 0;
+        writer = source.writer_pid(); generation = source.generation();
+        cookie = source.stream_cookie();
+        if (count < 2u) ++count;
+    }
+};
+
 static const char *volatile_path(const char *key, const char *fallback) {
     const char *v = getenv(key);
     return (v && *v) ? v : fallback;
@@ -850,11 +863,11 @@ int main(int argc, char **argv) {
     Private111DirectSource source(verbose);
     bool source_initialized = false;
     bool recovered_current_session = false;
+    VideoFrame frame;
+    StartupFrames startup;
 
     if (env_truth("ALT111_RECOVER_CURRENT_SESSION")) {
         if (source.init()) {
-            VideoFrame recovery_probe;
-            unsigned fresh_frames = 0u;
             bool keyframe_asked = false;
             source_initialized = true;
 
@@ -866,21 +879,21 @@ int main(int argc, char **argv) {
              */
             for (unsigned retry = 0; retry < 80u && !g_stop; ++retry) {
                 if (!source.current_session_active()) {
-                    fresh_frames = 0u;
+                    startup = StartupFrames();
                     usleep(50000);
                     continue;
                 }
 
-                if (source.read_frame(&recovery_probe)) {
-                    ++fresh_frames;
-                    if (fresh_frames >= 2u) {
+                if (source.read_frame(&frame)) {
+                    startup.observe(source);
+                    if (startup.count >= 2u && source.current_frame_valid()) {
                         recovered_current_session = true;
                         fprintf(stderr,
                                 "direct111: PHASE=GATE_RECOVER_CURRENT_SESSION "
                                 "validated=1 retries=%u fresh_decoded_frames=%u "
                                 "policy=matching_identity_plus_frame_progress "
                                 "consumed_phone_gate_bypass=1\n",
-                                retry, fresh_frames);
+                                retry, startup.count);
                         break;
                     }
                 }
@@ -901,6 +914,7 @@ int main(int argc, char **argv) {
                 source.shutdown();
                 source_initialized = false;
             }
+            startup = StartupFrames();
         }
     }
 
@@ -918,13 +932,8 @@ int main(int argc, char **argv) {
         source_initialized = true;
     }
 
-    VideoFrame frame;
     bool wait_reported = false;
     unsigned long wait_loops = 0;
-    unsigned startup_fresh_frames = 0u;
-    uint32_t startup_writer = 0u;
-    uint32_t startup_generation = 0u;
-    uint32_t startup_cookie = 0u;
     unsigned long long last_keyframe_request_us = 0ULL;
     fprintf(stderr,
             "direct111: PHASE=PIPELINE_WAIT "
@@ -934,43 +943,30 @@ int main(int argc, char **argv) {
 
     while (!g_stop) {
         bound_private_output();
+        if (startup.count && !source.current_frame_valid()) startup = StartupFrames();
         if (source.read_frame(&frame)) {
-            const uint32_t writer = source.writer_pid();
-            const uint32_t gen = source.generation();
-            const uint32_t cookie = source.stream_cookie();
-
-            if (writer != startup_writer ||
-                gen != startup_generation ||
-                cookie != startup_cookie) {
-                startup_writer = writer;
-                startup_generation = gen;
-                startup_cookie = cookie;
-                startup_fresh_frames = 1u;
-            } else {
-                ++startup_fresh_frames;
-            }
-
-            if (startup_fresh_frames >= 2u) {
+            startup.observe(source);
+        }
+        if (startup.count >= 2u && source.current_frame_valid()) {
                 fprintf(stderr,
                         "direct111: PHASE=PIPELINE_SOURCE_PRIMED "
                         "fresh_frames=%u writer_pid=%u generation=%u "
                         "cookie=0x%08x stale_single_frame_rejected=1\n",
-                        startup_fresh_frames, (unsigned)startup_writer,
-                        (unsigned)startup_generation,
-                        (unsigned)startup_cookie);
+                        startup.count, (unsigned)startup.writer,
+                        (unsigned)startup.generation,
+                        (unsigned)startup.cookie);
                 break;
-            }
         }
 
         /* Still short of two fresh frames for a known session: ask, then
          * re-ask every 3 s (bounded) instead of waiting for a quiet phone. */
-        if (source.writer_pid() && startup_fresh_frames < 2u) {
+        if (source.writer_pid() && startup.count < 2u) {
             const unsigned long long t = now_us();
             if (!last_keyframe_request_us ||
                 t - last_keyframe_request_us >= kKeyframeRequestRetryUs) {
                 last_keyframe_request_us = t ? t : 1ULL;
                 (void)request_consumer_keyframe(source,
-                    startup_fresh_frames ? "one_fresh_frame" : "no_fresh_frame");
+                    startup.count ? "one_fresh_frame" : "no_fresh_frame");
             }
         }
 
@@ -986,7 +982,7 @@ int main(int argc, char **argv) {
                     (unsigned)source.h264_bytes(),
                     source.decoded_ready() ? 1 : 0,
                     (unsigned)source.decoded_frames(),
-                    startup_fresh_frames);
+                    startup.count);
         }
         usleep(20000);
     }
@@ -1106,6 +1102,13 @@ int main(int argc, char **argv) {
         display.shutdown();
         source.shutdown();
         return 0;
+    }
+    if (!source.current_frame_valid()) {
+        fprintf(stderr, "direct111: PHASE=STARTUP_SESSION_RETIRED first_present=WITHDRAWN\n");
+        marker(false, 0, 0);
+        display.shutdown();
+        source.shutdown();
+        return 2;
     }
     if (!carplay_presented && !display.present_frame(frame)) {
         fprintf(stderr,

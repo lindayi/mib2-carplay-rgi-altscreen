@@ -11,6 +11,7 @@
     global:
         AirPlayReceiverServerPlatformCopyProperty;
         AirPlayReceiverSessionPlatformCopyProperty;
+        AirPlayReceiverSessionSetNightMode;
         AirPlayReceiverSessionScreen_CopyDisplaysInfo;
         AirPlayReceiverSessionPlatformControl;
         AirPlayReceiverSessionSetup;
