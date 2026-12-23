@@ -2,7 +2,58 @@
 
 ## Latest vehicle result: 2026-12-22
 
-The owner tested the last SD package, prepared from `c82d68fb`, after INSTALL
+The owner reports the fault again after installing `f2e2996e`. This time the
+private full export independently identifies that running build and matches the
+installed/card JAR pins (`529141` bytes, POSIX cksum `1348321851`).
+The SD was captured read-only in
+`carplay-build-inputs\vehicle-m2pro-return-20261222-235210`: 1,910 files,
+192,924,914 bytes, hash-verified against the returned card.
+
+The new export is `export_19700101_000154_23150735`. Hash comparison with the
+pre-test card manifest identifies 22 new export files and 34 changed/new boot
+files; their reset timestamps alone are not evidence of freshness.
+
+| Time after boot | Captured observation |
+| --- | --- |
+| 32.365 s | The receiver's session START succeeds. The Java STARTING gate completes normally at 32.377 s. |
+| 38.309 s | Main110-only teardown returns with `done=0`: the receiver remains alive. |
+| 38.558 s | Replacement Main110 SETUP succeeds on the same receiver. No second receiver START appears. Main-screen frames continue afterward. |
+| 39.878 s | The cluster mirror completes its first presentation; the two-frame startup gate and decoder have succeeded. |
+| 50.064 s onward | Cluster tap counters remain at 46 H.264 packets and 45 decoded frames; the mirror reports 12 source presentations. |
+| 52.373 s | OEM MapKombi becomes initialized. Its readiness command is queued at 52.474 s. |
+| Export | The accepted HMI lease is absent and no project cluster-layout request is recorded. |
+
+### Reproduced readiness defect
+
+The native wrapper forgot the complete UI-session record after Main110-only
+teardown. The replacement SETUP created a new epoch with `started=false`, but
+the existing receiver does not have to repeat its session START. Our publisher
+therefore stayed unavailable, blocking the Java HMI lease and layout request.
+
+A focused host replay uses the production lifecycle wrappers and the captured
+order. The pre-fix source reports a successful replacement SETUP but published
+epoch zero; an extra receiver START makes it ready. That extra call is absent
+from this vehicle trace. The older regression assumed SETUP followed by START
+on every replacement, so it missed the actual sequence.
+
+The source correction retains only the receiver's proven START state after an
+admitted, completed per-stream stop with `done=0`. It retires the old UI epoch and requires a
+fresh successful Main110 SETUP and current event channel. Receiver-wide and
+per-stream close reasons remain separate, so a later Main110 stop cannot reopen
+an unfinished full close. The existing UI queue is prepared before publishing
+readiness, including a combined Main110/Type111 setup; a one-shot Java request
+must not arrive before its native receiver queue exists. Full-session teardown,
+failed cleanup, refused admission and old-generation callbacks retain their
+fences. It does not reset USB, reconnect the phone, force a context or timer-send
+layout requests. Both START/SETUP orders are covered in the host fixture.
+
+This establishes a source defect on the captured path, not yet a successful
+vehicle repair or proof that no other startup problem exists. The source
+correction is separate from the installed `f2e2996e` package.
+
+## Earlier same-day trial: c82d68fb
+
+The owner tested the SD package prepared from `c82d68fb`, after INSTALL
 reported PASS and a full MMI reboot. The launch-order problem remains:
 main-screen CarPlay and audio still work, and unplugging/replugging the M2 Pro
 recovers the cockpit. No diagnostics were manually exported.

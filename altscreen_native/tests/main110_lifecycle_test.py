@@ -50,7 +50,7 @@ static const void *(*cf_array_at)(cf_obj,unsigned)=at;
 #define TEARDOWN_FULL (TEARDOWN_MAIN|TEARDOWN_ALT)
 struct p1404_pf_lease { int a,b; };
 static int retained,allow_retain=1,cleanup_ok=1,private_stops,retries,stock_calls;
-static int stock_complete,stock_start_result,stock_setup_result,try_reentrant;
+static int stock_complete,stock_start_result,stock_setup_result,try_reentrant,start_calls,start_first;
 static int p1404_identity_ok=1,p1404_armed=1,p1404_mutate_armed=1,alt_flag_create111=1;
 static uint32_t before_stop;
 static void altscreen_log(const char *format,...) { (void)format; }
@@ -88,7 +88,7 @@ static void *(*p1404_direct_stock_symbol_named)(const char *)=missing_symbol;
 static void *p1404_stock_symbol_named(const char *name) { return missing_symbol(name); }
 int AirPlayReceiverSessionStart(void *,const void *);
 int AirPlayReceiverSessionSetup(void *,const void *,void **);
-static int stock_start(void *p,const void *q) { (void)p;(void)q;return stock_start_result; }
+static int stock_start(void *p,const void *q) { (void)p;(void)q;++start_calls;return stock_start_result; }
 static void stock_teardown(void *p,const void *q,int reason,unsigned char *done) {
     (void)q;(void)reason;++stock_calls;
     if(try_reentrant) {
@@ -131,14 +131,16 @@ fixture += function("int AirPlayReceiverSessionSetup(")
 fixture += r'''
 static uint32_t activate(void *receiver) {
     void *response=NULL;
+    if(start_first)assert(!AirPlayReceiverSessionStart(receiver,NULL));
     assert(!AirPlayReceiverSessionSetup(receiver,NULL,&response) && response);
-    assert(!AirPlayReceiverSessionStart(receiver,NULL));
+    if(!start_first)assert(!AirPlayReceiverSessionStart(receiver,NULL));
     assert(!retained);
     uint32_t epoch=altscreen_ui_session_generation();
     assert(epoch && epoch==alt_ui_session_epoch(receiver));
     return epoch;
 }
-int main(void) {
+int main(int argc,char **argv) {
+    (void)argv;start_first=argc>1;
     unsigned char receiver[1024]={0},done;
     void *client=(void *)1,*response=NULL;
     memcpy(receiver+0x2c0,&client,sizeof(client));
@@ -159,13 +161,20 @@ int main(void) {
     stock_setup_result=-1;
     assert(AirPlayReceiverSessionSetup(receiver,NULL,&response)==-1 && !response);
     stock_setup_result=0;
+    int starts_before_setup=start_calls;
     assert(!AirPlayReceiverSessionSetup(receiver,NULL,&response));
-    assert(!altscreen_ui_session_generation());
-    stock_start_result=-1;
-    assert(AirPlayReceiverSessionStart(receiver,NULL)==-1 && !altscreen_ui_session_generation());
-    stock_start_result=0;
-    assert(activate(receiver)==next);
-    puts("MAIN110_SAME_RECEIVER_RESTART=PASS");
+    assert(altscreen_ui_session_generation()==next && start_calls==starts_before_setup);
+    alt_ui_session_note(receiver,before_stop,1,1,1);
+    assert(altscreen_ui_session_generation()==next);
+    puts("MAIN110_REPLACEMENT_WITHOUT_RECEIVER_START=PASS");
+
+    stock_complete=1;
+    AirPlayReceiverSessionTearDown(receiver,&request,0,&done);
+    assert(done && !altscreen_ui_session_generation());
+    assert(!AirPlayReceiverSessionSetup(receiver,NULL,&response) && !altscreen_ui_session_generation());
+    assert(!AirPlayReceiverSessionStart(receiver,NULL));
+    assert(altscreen_ui_session_generation()>next);
+    next=altscreen_ui_session_generation();stock_complete=0;
 
     for(unsigned i=0;i<2;i++) {
         streams.items[0]=i?&alt:&audio;
@@ -189,12 +198,20 @@ int main(void) {
     AirPlayReceiverSessionTearDown(receiver,NULL,0,&done);
     assert(!done && !altscreen_ui_session_generation());
     assert(alt_ui_session_begin(receiver)==next);
+    streams.count=1;streams.items[0]=&main;
+    AirPlayReceiverSessionTearDown(receiver,&request,0,&done);
+    assert(!done && !altscreen_ui_session_generation() && alt_ui_session_begin(receiver)==next);
     assert(!AirPlayReceiverSessionSetup(receiver,NULL,&response));
     assert(!AirPlayReceiverSessionStart(receiver,NULL));
     assert(!altscreen_ui_session_generation());
     stock_complete=1;
     AirPlayReceiverSessionTearDown(receiver,NULL,0,&done);
     assert(done && !retained);
+    assert(!AirPlayReceiverSessionSetup(receiver,NULL,&response));
+    assert(!altscreen_ui_session_generation());
+    stock_start_result=-1;
+    assert(AirPlayReceiverSessionStart(receiver,NULL)==-1 && !altscreen_ui_session_generation());
+    stock_start_result=0;
     assert(activate(receiver)>next);
 
     streams.count=1;streams.items[0]=&main;
@@ -232,3 +249,4 @@ subprocess.run([
     "-pthread", "-o", str(binary),
 ], check=True)
 subprocess.run([str(binary)], check=True)
+subprocess.run([str(binary), "start-before-setup"], check=True)
