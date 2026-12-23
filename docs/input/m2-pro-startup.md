@@ -1,5 +1,35 @@
 # M2 Pro: early-connection cluster startup
 
+## Latest vehicle result: 2026-12-22
+
+The owner tested the last SD package, prepared from `c82d68fb`, after INSTALL
+reported PASS and a full MMI reboot. The launch-order problem remains:
+main-screen CarPlay and audio still work, and unplugging/replugging the M2 Pro
+recovers the cockpit. No diagnostics were manually exported.
+
+The returned card's new installer-log suffix records `INSTALL_VERIFY=PASS` and
+the matching JAR pins (`469503` bytes, POSIX cksum `1666915156`). Its package
+checksum manifest still matches the prepared `c82d68fb` card. This corroborates
+installation, not the build ID running during the failure. All 112 retained
+boot-log files are byte-identical to the pre-test manifest; there is no new
+failed-start runtime trace. A new adaptive log contains only binary-identification
+lines. Do not diagnose the failure from historical boot logs or the 1970/1980
+timestamps.
+
+The returned card was copied read-only to private
+`carplay-build-inputs\vehicle-m2pro-return-20261222-223530`: 1,631 files,
+173,979,368 bytes, hash-verified. Its contents and captures remain private.
+
+That package already includes the encoder-rate guard and same-session mirror
+frame handoff described below. The report shows those changes did not resolve
+the observed failure; it does not identify which startup stage still fails.
+Keep their reproduced source defects separate from the unresolved vehicle cause.
+
+The newer STARTING-mode gate was not on that SD. It protects a separate
+main-resource startup boundary and is not a confirmed fix for this cluster-only
+failure. See [the gate investigation](carplay-starting-state.md). Sport-mode
+support and vehicle coding remain out of scope.
+
 ## Owner observation: 2026-12-09
 
 The owner confirms installing the October 27 package and reports that the M2 Pro
@@ -36,7 +66,7 @@ initialized map object prove that every decoder/display resource has finished
 cold-start initialization. Adding a fixed delay to all CarPlay sessions would
 change the working main-screen path without establishing the cause.
 
-## Findings
+## Initial findings against the pre-fix source
 
 ### 1. Encoder-rate calls do not match this unit's stock branch
 
@@ -53,11 +83,11 @@ There are two independent local checks:
   `updateFrameRate()` for that value. It handles KDK and switches context instead.
   The non-2 branch still updates the encoder rate.
 
-Our `ClusterStateController.selectContext()` calls `setUpdateRate(1,30)` after
+The investigated `ClusterStateController.selectContext()` called `setUpdateRate(1,30)` after
 every context switch and temporarily sets zero on release. Thus the upstream
 guard is relevant to the recorded hardware, not just another firmware's report.
 
-**Recommended port:** apply the stock/upstream condition inside our sole context
+**Included in `c82d68fb`:** apply the stock/upstream condition inside our sole context
 writer. Keep existing rate handling for non-2/unknown variants, context readback,
 renderer tickets and generation fences. Do not copy Luka's second context worker.
 The earlier unconditional "return to 30" rule needs this hardware-specific
@@ -69,7 +99,7 @@ Luka's independent decoder is also different from our stock-tap path.
 
 ### 2. Late mirror startup consumes two separate pairs of frames
 
-The actual `altscreen_native/mirror/src/main.cpp` contains two successive gates:
+The pre-fix `altscreen_native/mirror/src/main.cpp` contained two successive gates:
 
 1. `ALT111_RECOVER_CURRENT_SESSION` reads two fresh frames to accept a live stream.
 2. The normal startup loop resets its fresh-frame count and requires two more.
@@ -82,16 +112,16 @@ only help if the sender produces more frames.
 A bounded host probe executes the **production mirror main function**, replacing
 only the frame source, sleep and QNX window backend:
 
-| Supplied source behavior | Result in current code |
+| Supplied source behavior | Result in the pre-fix code |
 | --- | --- |
 | Two fresh frames, same receiver/generation/cookie, then quiet | Recovery gate accepts; normal startup waits with zero new frames; display initialization is never attempted. |
 | Four fresh frames from that same session | Startup reaches display initialization. The fixture then intentionally refuses QNX backend creation. |
 
-This reproduces a startup stall in current code. It does not establish that the
+This reproduced a source startup stall. It does not establish that the
 M2 Pro sends exactly this burst on the failed boot, or explain every frozen-frame
 case. The fixture does not run a real decoder, adapter or QNX graphics stack.
 
-**Recommended correction:** retain the validated same-session frame and freshness
+**Included in `c82d68fb`:** retain the validated same-session frame and freshness
 proof across the two phases. Recheck receiver, generation and stream identity
 before publication; reject stale/single frames and reset on replacement. Cover
 quiet bursts, delayed HMI, producer death, identity changes and reconnect.
@@ -143,9 +173,10 @@ one candidate with the startup repairs and compatible upstream changes.
 The source now applies the conditional encoder-rate guard and carries validated
 same-session frame evidence across startup. Single frames, producer/session
 replacement and retired sources must not open the display gate.
-The installed/prepared package remains the October candidate until a separate
-deployment. The production-main probe and exact-stock inspection established the
-pre-fix behavior described above.
+These corrections shipped on the `c82d68fb` SD prepared on December 22. The owner
+reports installing and testing it, with the unsuccessful result above. The
+production-main probe and exact-stock inspection established the pre-fix behavior
+described above, not the cause of the remaining vehicle failure.
 Local evidence is retained in `build/upstream-study-20261209` and private build
 logs named `upstream-study-20261209-startup-probe.log` and
 `upstream-study-20261209-stock-rate-caller.log`.
@@ -168,5 +199,5 @@ particular, distinguish no Type111 stream, no decoded frames, the duplicate
 first-frame wait and a display stall after presentation. No power interruption
 or automated phone disconnection is needed for these checks.
 
-Until a corrected build is tested, the owner's working sequence is to let the
+While the cause remains unresolved, the owner's working sequence is to let the
 native Audi map become ready before connecting the adapter.

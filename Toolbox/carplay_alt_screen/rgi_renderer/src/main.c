@@ -60,24 +60,8 @@
 #define FLAG_ATLAS_LOCAL_PATH      "./flag_atlas.rgba"
 #define FLAG_ATLAS_PRODUCTION_PATH "/mnt/app/root/hooks/flag_atlas.rgba"
 
-static int timespec_elapsed_at_least(const struct timespec *now,
-                                     const struct timespec *last,
-                                     long seconds,
-                                     long nanoseconds) {
-    long ds;
-    long dns;
-
-    if (last->tv_sec == 0) return 1;
-
-    ds = (long)(now->tv_sec - last->tv_sec);
-    if (ds > seconds) return 1;
-    if (ds < seconds) return 0;
-
-    dns = now->tv_nsec - last->tv_nsec;
-    return dns >= nanoseconds;
-}
-
 #ifdef PLATFORM_QNX
+static int render_priority_ready, altscreen_priority_active;
 /* AltScreen video state, re-read from its markers at most once per second. */
 static int altscreen_video_up(const struct timespec *now) {
     static struct timespec checked = {0, 0};
@@ -86,8 +70,9 @@ static int altscreen_video_up(const struct timespec *now) {
         int was = up;
         checked = *now;
         up = access(ALTSCREEN_ACTIVE_MARKER, F_OK) == 0 && access(ALTSCREEN_READY_MARKER, F_OK) == 0;
+        altscreen_priority_active = up;
         if (up != was) {
-            int prio = up ? ALTSCREEN_PRIORITY : RENDER_PRIORITY;
+            int prio = up || !render_priority_ready ? ALTSCREEN_PRIORITY : RENDER_PRIORITY;
             int rc = setprio(0, prio);
             fprintf(stderr, "engine: AltScreen video %s -> active frames %d fps, priority %d%s\n",
                     up ? "up" : "gone", up ? ALTSCREEN_FPS : TARGET_FPS, prio,
@@ -183,7 +168,7 @@ typedef enum {
     WATCH_LANE_FRAMING, WATCH_PREPARE, WATCH_BEGIN_FRAME,
     WATCH_SCENE_DRAW, WATCH_LANE_DRAW, WATCH_END_FRAME,
     WATCH_SCREENSHOT, WATCH_SWAP, WATCH_WINDOW_PROBE,
-    WATCH_HEARTBEAT, WATCH_SLEEP, WATCH_IDLE
+    WATCH_HEARTBEAT, WATCH_WARMUP, WATCH_SLEEP, WATCH_IDLE
 } renderer_watch_stage_t;
 static unsigned long g_loop_progress;
 static int g_watch_stage = WATCH_STARTUP;
@@ -211,10 +196,32 @@ static const char *watch_stage_name(int stage) {
     case WATCH_SWAP: return "egl-swap";
     case WATCH_WINDOW_PROBE: return "window-probe";
     case WATCH_HEARTBEAT: return "heartbeat";
+    case WATCH_WARMUP: return "warmup";
     case WATCH_SLEEP: return "sleep";
     case WATCH_IDLE: return "idle";
     default: return "unknown";
     }
+}
+
+/* Raise our scheduling priority to match native HMI graphics workers
+ * (typically 13-18 on QNX 6.5). Default user priority 10 lets busy iAP2 /
+ * dio_manager / Java HMI threads preempt us for ~14-16 vsync cycles at a time
+ * (245 ms render stalls every ~530 ms). Deferred past startup and background
+ * shader compilation so libllvm-qcom never starves altscreen_render or
+ * displaymanager during cold boot. */
+static void raise_render_priority(void) {
+#ifdef PLATFORM_QNX
+    static int raised = 0;
+    if (raised) return;
+    raised = 1;
+    render_priority_ready = 1;
+    int priority = altscreen_priority_active ? ALTSCREEN_PRIORITY : RENDER_PRIORITY;
+    if (setprio(0, priority) < 0) {
+        fprintf(stderr, "maneuver_render: setprio(%d) failed: %s\n", priority, strerror(errno));
+    } else {
+        fprintf(stderr, "maneuver_render: active priority %d\n", priority);
+    }
+#endif
 }
 
 static void *renderer_watchdog_main(void *unused) {
@@ -471,24 +478,6 @@ int main(int argc, char **argv) {
         }
     }
 
-#ifdef PLATFORM_QNX
-    /* Raise our scheduling priority to match native HMI graphics workers
-     * (typically 13-18 on QNX 6.5).  Default user priority 10 lets busy
-     * iAP2 / dio_manager / Java HMI threads preempt us for ~14-16 vsync
-     * cycles at a time, which manifests as 245 ms render stalls every
-     * ~530 ms.  At priority 15 we sit in the same league as the cluster
-     * compositor's own workers and are no longer starved.
-     *
-     * Failure (EPERM if not root) is non-fatal — we'll still run, just
-     * with stalls. */
-    if (setprio(0, RENDER_PRIORITY) < 0) {
-        fprintf(stderr, "maneuver_render: setprio(15) failed: %s — running at default\n",
-                strerror(errno));
-    } else {
-        fprintf(stderr, "maneuver_render: priority raised to 15\n");
-    }
-#endif
-
     /* Initialize TCP server FIRST so Java can connect while display inits.
      * If server fails, nothing works — exit immediately. */
     if (cr_server_init(port) < 0) {
@@ -517,13 +506,15 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* Runtime has one colocated asset.  Keep one relative development/deploy
-     * lookup and one explicit HU production fallback — no argv/CWD guessing. */
-    if (render_load_flag_atlas(FLAG_ATLAS_LOCAL_PATH, 128, 128, 14) != 0)
-        render_load_flag_atlas(FLAG_ATLAS_PRODUCTION_PATH, 128, 128, 14);
+    /* Register colocated flag atlas paths for lazy loading (first ICON_ARRIVED
+     * or idle background warmup) — avoids 896 KB synchronous flash I/O at boot. */
+    render_set_flag_atlas_paths(FLAG_ATLAS_LOCAL_PATH, FLAG_ATLAS_PRODUCTION_PATH, 128, 128, 14);
 
 #ifdef CR_DEBUG_GRID
+    fprintf(stderr, "engine: build=CR_DEBUG_GRID_BUILD\n");
     render_set_debug_grid(1);
+#else
+    fprintf(stderr, "engine: build=CR_RENDER_PROD_BUILD\n");
 #endif
     /* Engine always has a deterministic hidden FOLLOW_STREET frame. */
     memset(&g_engine, 0, sizeof(g_engine));
@@ -545,6 +536,13 @@ int main(int argc, char **argv) {
     int running = 1;
     int exit_status = 0;
     int announced_first_frame = 0;
+    struct timespec t_loop_start;
+    clock_gettime(CLOCK_MONOTONIC, &t_loop_start);
+    struct timespec warmup_last = {0, 0};
+    struct timespec focus_last = {0, 0};
+    struct timespec health_last = {0, 0};
+    struct timespec hb_last = {0, 0};
+    int idle_frames = 0;
     g_render_loop_started = 1;
 
 #ifdef CR_DIAG_FRAME_LOG
@@ -835,43 +833,56 @@ int main(int argc, char **argv) {
         int rendered_this_frame = 0;
         if (dirty) {
             rendered_this_frame = 1;
+            int clear_only = g_cleared && g_fade_alpha <= 0.0f && !render_is_debug_grid();
 #ifdef CR_DIAG_FRAME_LOG
-            struct timespec rt_start;
+            struct timespec rt_start, t_after_prep, t_after_draw;
             clock_gettime(CLOCK_MONOTONIC, &rt_start);
+            t_after_prep = rt_start;
 #endif
 
-            maneuver_state_t *next_ptr = g_engine.has_next ? &g_engine.next : NULL;
-            watch_stage(WATCH_PREPARE);
-            maneuver_prepare_frame(&g_engine.current, next_ptr);
+            if (clear_only) {
+                /* Fast transparent clear on the default framebuffer without allocating/running the full
+                 * 3D/mask/FXAA pipeline for an alpha=0 cleared frame. */
+                watch_stage(WATCH_BEGIN_FRAME);
+                render_clear_frame();
+                watch_stage(WATCH_IDLE);
+            } else {
+                raise_render_priority();
+                maneuver_state_t *next_ptr = g_engine.has_next ? &g_engine.next : NULL;
+                watch_stage(WATCH_PREPARE);
+                maneuver_prepare_frame(&g_engine.current, next_ptr);
 #ifdef CR_DIAG_FRAME_LOG
-            struct timespec t_after_prep;
-            clock_gettime(CLOCK_MONOTONIC, &t_after_prep);
+                clock_gettime(CLOCK_MONOTONIC, &t_after_prep);
 #endif
 
-            int show_progress=(cr_route_labels_options()&8)!=0;
-            render_set_route_progress(show_progress?g_arrow.fill:0,show_progress?g_arrow.path_weight:0,show_progress?g_arrow.glow:0);
-            watch_stage(WATCH_BEGIN_FRAME);
-            render_begin_frame();
-            watch_stage(WATCH_SCENE_DRAW);
-            maneuver_draw(&g_engine.current, next_ptr);
-            cr_rect_t panel_visible;
-            render_get_visible_area(&panel_visible,NULL);
-            watch_stage(WATCH_LANE_DRAW);
-            cr_rect_t lane_visible=panel_visible;
-            lane_visible.h-=label_height;
-            cr_lane_panel_draw(g_lane_panel,lane_visible,progress_now);
-            if (!g_cleared && g_engine.phase==ENGINE_IDLE)
-            {
-                cr_route_labels_clock(progress_now);
-                cr_route_labels_draw(&g_route_labels,panel_visible,g_fade_alpha);
+                int show_progress=(cr_route_labels_options()&8)!=0;
+                render_set_route_progress(show_progress?g_arrow.fill:0,show_progress?g_arrow.path_weight:0,show_progress?g_arrow.glow:0);
+                watch_stage(WATCH_BEGIN_FRAME);
+                render_begin_frame();
+                if (render_failed()) {
+                    fprintf(stderr, "render: mandatory shader failed; exiting for supervised restart\n");
+                    exit_status = 1;
+                    break;
+                }
+                watch_stage(WATCH_SCENE_DRAW);
+                maneuver_draw(&g_engine.current, next_ptr);
+                cr_rect_t panel_visible;
+                render_get_visible_area(&panel_visible,NULL);
+                watch_stage(WATCH_LANE_DRAW);
+                cr_rect_t lane_visible=panel_visible;
+                lane_visible.h-=label_height;
+                cr_lane_panel_draw(g_lane_panel,lane_visible,progress_now);
+                if (!g_cleared && g_engine.phase==ENGINE_IDLE) {
+                    cr_route_labels_clock(progress_now);
+                    cr_route_labels_draw(&g_route_labels,panel_visible,g_fade_alpha);
+                }
+                watch_stage(WATCH_IDLE);
+                render_debug_grid();
+                watch_stage(WATCH_END_FRAME);
+                render_end_frame();
+                watch_stage(WATCH_IDLE);
             }
-            watch_stage(WATCH_IDLE);
-            render_debug_grid();
-            watch_stage(WATCH_END_FRAME);
-            render_end_frame();
-            watch_stage(WATCH_IDLE);
 #ifdef CR_DIAG_FRAME_LOG
-            struct timespec t_after_draw;
             clock_gettime(CLOCK_MONOTONIC, &t_after_draw);
 #endif
 
@@ -893,7 +904,7 @@ int main(int argc, char **argv) {
             /* A transparent post-CLEAR FOLLOW_STREET frame is deliberately not
              * presentation-ready.  Only a later real command may re-arm Java's
              * ctx80 gate. */
-            if (swap_ok && !announced_first_frame && g_engine.has_current && !g_cleared) {
+            if (swap_ok && !announced_first_frame && g_engine.has_current && !g_cleared && render_lit_ready()) {
                 announced_first_frame = 1;
                 cr_server_mark_frame_ready();
                 fprintf(stderr, "engine: first frame ready\n");
@@ -959,14 +970,11 @@ int main(int argc, char **argv) {
          * loop never blocks on the ~150 ms popen cost.
          * Trigger only when idle + not animating to avoid any chance of
          * the detached thread perturbing a frame in flight. */
-        {
-            static struct timespec focus_last = {0, 0};
-            if (g_engine.phase == ENGINE_IDLE
-                    && !render_is_animating()
-                    && timespec_elapsed_at_least(&t_start, &focus_last, 30, 0)) {
-                focus_last = t_start;
-                platform_ensure_focus();
-            }
+        if (g_engine.phase == ENGINE_IDLE
+                && !render_is_animating()
+                && timespec_elapsed_at_least(&t_start, &focus_last, 30, 0)) {
+            focus_last = t_start;
+            platform_ensure_focus();
         }
 
         /* Window health-check + auto-recreate every 5 s.
@@ -983,61 +991,69 @@ int main(int argc, char **argv) {
          *
          * On either signal, cluster_surface recreates the managed window (id 98,
          * 100 ms backoff inside) and platform_recreate_window re-binds EGL. */
-        {
-            static struct timespec health_last = {0, 0};
-            if (timespec_elapsed_at_least(&t_start, &health_last, 5, 0)) {
-                health_last = t_start;
-                watch_stage(WATCH_WINDOW_PROBE);
-                platform_check_and_recover_window();
-                watch_stage(WATCH_IDLE);
-            }
+        if (timespec_elapsed_at_least(&t_start, &health_last, 5, 0)) {
+            health_last = t_start;
+            watch_stage(WATCH_WINDOW_PROBE);
+            platform_check_and_recover_window();
+            watch_stage(WATCH_IDLE);
         }
 
         /* Heartbeat — single-thread design: send EVT_HEARTBEAT to Java
          * once per second, dispatched right here on the main loop tick.
          * Java's RendererServer SO_TIMEOUT=5s; one beat per second
-         * keeps it happy with ample margin.
-         *
-         * NOTE: an earlier iteration moved this to a dedicated pthread
-         * (commit c1aa2fd) on the theory that send() over QNX 6.5
-         * loopback could occasionally take a few ms and disturb frame
-         * pacing.  Diagnostics on hardware showed the periodic ~245 ms
-         * stalls persisted even with the heartbeat thread fully
-         * disabled, so the thread wasn't actually buying us anything.
-         * Rolling it back restores single-thread renderer.  send() is
-         * non-blocking; if the kernel ever returns a multi-ms latency
-         * here, the next 1 s tick still has ample margin before Java's
-         * 5 s SO_TIMEOUT.  Worst case observed: ~5 ms per send. */
-        {
-            static struct timespec hb_last = {0, 0};
-            if (timespec_elapsed_at_least(&t_start, &hb_last, 1, 0)) {
-                hb_last = t_start;
-                watch_stage(WATCH_HEARTBEAT);
-                cr_server_send_heartbeat();
+         * keeps it happy with ample margin. */
+        if (timespec_elapsed_at_least(&t_start, &hb_last, 1, 0)) {
+            hb_last = t_start;
+            watch_stage(WATCH_HEARTBEAT);
+            cr_server_send_heartbeat();
+            watch_stage(WATCH_IDLE);
+        }
+
+        /* Background lazy warmup: compile/upload at most one deferred shader,
+         * FBO set or asset per idle tick after startup settles (1.5 s delay so
+         * altscreen_render and displaymanager boot uncontended, 200 ms pacing
+         * between steps). Immediately skipped whenever a frame is active or a
+         * TCP command is waiting. */
+        int warmed_this_iter = 0;
+        if (!rendered_this_frame && !dirty && g_engine.phase == ENGINE_IDLE
+                && !render_is_animating()) {
+            if (!render_warmup_pending()) {
+                raise_render_priority();
+            } else if (!cr_server_has_pending_data()
+                    && timespec_elapsed_at_least(&t_start, &t_loop_start, 1, 500000000L)
+                    && ((warmup_last.tv_sec == 0 && warmup_last.tv_nsec == 0)
+                        || timespec_elapsed_at_least(&t_start, &warmup_last, 0, 200000000L))) {
+                watch_stage(WATCH_WARMUP);
+                render_warmup_step();
+                if (render_failed()) {
+                    fprintf(stderr, "render: mandatory shader failed; exiting for supervised restart\n");
+                    exit_status = 1;
+                    break;
+                }
                 watch_stage(WATCH_IDLE);
+                __sync_fetch_and_add(&g_loop_progress, 1);
+                clock_gettime(CLOCK_MONOTONIC, &warmup_last);
+                warmed_this_iter = 1;
+                if (!render_warmup_pending())
+                    raise_render_priority();
             }
         }
 
-        /* Adaptive IDLE pacing (proven approach from the c_render history, commit e26cce5).
-         * ACTIVE output pacing rides eglSwapBuffers (QNX: eglSwapInterval(2); macOS below) — NEVER
-         * nanosleep, because nanosleep on QNX 6.5 rounds up to the kernel timer tick and won't hold
-         * a precise 30 Hz.  But when the loop produced NO frame this iteration (idle: no route / no
-         * maneuver) there is no swap to pace it, so an always-on renderer would busy-spin 100% CPU.
-         * Throttle idle polling: 30 Hz for the first second, then 10 Hz (1–5 s), then 3 Hz (>5 s);
-         * any activity snaps back to 30 Hz.  Idle timing needs no precision → the QNX nanosleep
-         * granularity is harmless here. */
-        static int idle_frames = 0;
+        /* Adaptive IDLE pacing via select() on the TCP socket: wakes in <1 ms
+         * on any incoming command/EOF instead of sleeping through a blind 333 ms
+         * nanosleep. ACTIVE output pacing still rides eglSwapBuffers. */
         g_anim_prev_rendered = rendered_this_frame;
         if (rendered_this_frame) {
             idle_frames = 0;
-        } else {
+        } else if (!warmed_this_iter) {
             if (idle_frames < 10000) idle_frames++;
             long idle_ns = (idle_frames < TARGET_FPS)     ? FRAME_TIME_NS     /* <1 s: 30 Hz */
                          : (idle_frames < TARGET_FPS * 5) ? 100L * 1000000L  /* 1–5 s: 10 Hz */
                          :                                  333L * 1000000L; /* >5 s: 3 Hz  */
-            struct timespec ts = { idle_ns / 1000000000L, idle_ns % 1000000000L };
+            if (render_warmup_pending() && idle_ns > 200L * 1000000L)
+                idle_ns = 200L * 1000000L;
             watch_stage(WATCH_SLEEP);
-            nanosleep(&ts, NULL);
+            cr_server_wait_idle(idle_ns);
             watch_stage(WATCH_IDLE);
         }
 

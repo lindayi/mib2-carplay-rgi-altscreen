@@ -362,6 +362,55 @@ Earlier JSON reports are historical, not necessarily the current build.
 
 ### M2 Pro cold-start ordering: 2026-12-09
 
+- December 22 vehicle follow-up: the owner tested the last prepared `c82d68fb`
+  package after INSTALL PASS and a full MMI reboot. The launch-order failure
+  persists; main CarPlay/audio work and M2 Pro replug recovers the cockpit.
+  The returned card's appended installer log matches JAR pins `469503 /
+  1666915156` and records verification PASS. No running-ID readback is available.
+  All 112 saved boot logs match the pre-test manifest; the new adaptive log has
+  only binary-identification lines. Keep the hash-verified private return
+  `vehicle-m2pro-return-20261222-223530`; old boot timestamps are not new evidence.
+  That package includes the encoder-rate guard and same-session frame handoff;
+  do not claim they fixed the vehicle issue. The newer STARTING gate was not
+  on that card and is not a confirmed diagnosis or fix. Sport support and
+  vehicle coding remain deferred.
+- December 22: the owner approved the full upstream STARTING-mode gate after
+  the exact MU1316 shared-buffer and Java forwarding investigation. Preserve
+  its state machine and existing DSI boundary. The local deferred-release fix
+  retains blocked UNBORROWs on that same writer: stock Online POI ends the call
+  before clearing its live audio restriction. Recheck identity, binding, live
+  state and independent holds; send the release before a pending UNTAKE.
+  Keep stock audio report/release policy, local input/phone owners and the
+  incoming-NAVI filter. Stop/rebind invalidate pending generic UI and tel URLs.
+  This addresses a main-resource startup defect, not a proven M2 Pro diagnosis.
+  See `docs/input/carplay-starting-state.md` and the upstream exclusion map.
+- Advertised cluster night state uses matched CFL/CF Boolean singleton pairs,
+  never numeric truthiness. Keep command construction on the existing worker.
+- The owner deferred `a26d3873` until future Sport-mode support. Implement its
+  KDK follow-off strip and the matching `libdm_modMain.so` displayable-98-to-20
+  configuration redirect together, with exact-P5145 guards, immutable originals,
+  rollback, restore and rescue. The renderer-only half cannot reach the cockpit's
+  annotation input and is not included. When added, stamp the final 100x1 ECC row
+  after resolve and on transparent clears, without scaling or filtering.
+- Lazy renderer warmup must preserve early Java connection and real lit-frame
+  readiness. Keep local reconnect timing, footer/lane framing and AltScreen's
+  lower active priority. Shader-cache writes may skip fsync because they are
+  validated disposable data; preferences and installer publication may not.
+- Mandatory lit-shader failure must exit for existing supervision, not remain
+  alive without FRAME_READY. Normalize elapsed nanoseconds before comparing
+  fractional warmup deadlines. Artwork deduplication tracks successful pushes;
+  focus regain explicitly replays cached art even without off-focus updates.
+  Each explicit phone dial sends its URL once, not again on screen handover.
+- A new permanent resource request must not erase or overtake a parked temporary
+  release. Replace only its pending permanent intent in FLUSHING and ACTIVE,
+  retaining release-before-return order on the existing writer. Artwork focus
+  replay and explicit picture requests must reject a cache from an earlier
+  CoverArt projection session, including INVALID-to-ACTIVE recovery without
+  an ACTIVATING station update.
+  Capture the artwork receipt's session before leaving the bus producer and
+  carry it through the TerminalMode queue; a generation sampled only at delivery
+  can label an old delayed receipt as belonging to the new session.
+
 - Owner confirms installing the October 27 package (prepared source `285d530e`;
   installed ID not independently read back). M2 Pro works when connected after
   the native Audi map is ready. Early cold-boot CarPlay can leave VC black/frozen;

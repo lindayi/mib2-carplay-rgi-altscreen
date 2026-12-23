@@ -31,6 +31,8 @@ struct object {
     int mode, has_mode;
 };
 static struct object pool[16];
+static struct object yes={.mode=1},no={.mode=0};
+static cf_obj cf_bool_true=&yes,cf_bool_false=&no;
 static unsigned allocated, sent, stock_calls, retained;
 static int admission=1, ready=1, stock_rc, night_seen;
 int p1404_identity_ok=1;
@@ -51,12 +53,12 @@ static int set(void *d,const char *key,void *value) {
     if(!strcmp(key,"type"))o->type=value;
     else if(!strcmp(key,"params"))o->params=value;
     else if(!strcmp(key,"uuid"))o->uuid=value;
+    else if(!strcmp(key,"nightMode")) {
+        assert(value==&yes || value==&no);
+        o->mode=((struct object *)value)->mode;o->has_mode=1;
+    }
     else assert(0);
     return 1;
-}
-static int set_i64(void *d,const char *key,int64_t value) {
-    assert(!strcmp(key,"nightMode"));((struct object *)d)->mode=(int)value;
-    ((struct object *)d)->has_mode=1;return 1;
 }
 static void *(*cf_dict_create_mutable)(void *,int,void *,void *,void *)=dict;
 static void *(*cf_str_new)(const char *,int)=string;
@@ -106,6 +108,7 @@ static int guarded_command_submit(airplay_send_command_fn fn,void *r,void *comma
 '''
 fixture += function("int alt_cluster_night_mode(")
 fixture += function("static void publish_cluster_night(")
+fixture += function("static int set_bool(")
 fixture += function("static int alt_send_cluster_event_impl(")
 fixture += function("int alt_send_cluster_night(")
 fixture += function("int AirPlayReceiverSessionSetNightMode(")
@@ -141,6 +144,9 @@ int main(void) {
     assert(alt_cluster_night_mode()==1); /* New session may seed a changed car theme. */
     assert(!alt_send_cluster_night(expected_receiver,(void *)9,4,17,1));
     assert(sent==1 && !retained);
+    memset(pool,0,sizeof(pool));allocated=0;cf_bool_false=NULL;
+    assert(alt_send_cluster_night(expected_receiver,(void *)9,4,17,0)!=0 && sent==1);
+    cf_bool_false=&no;
     memset(pool,0,sizeof(pool));allocated=0;admission=0;
     assert(alt_send_cluster_night(expected_receiver,(void *)9,4,17,0)!=0);
     assert(sent==1 && !retained);

@@ -23,9 +23,27 @@ typedef enum {
     RENDER_MAT_COUNT
 } render_material_t;
 
-/* Initialize GL state (shaders, default textures).
+/* Initialize minimal GL state (flat blit shader).
+ * Heavy 3D/shadow/FXAA/cutout programs and offscreen FBOs are compiled lazily
+ * via render_warmup_step() during idle or on-demand on the first real frame.
  * Call after platform_init(). Returns 0 on success. */
 int render_init(int fb_width, int fb_height);
+
+/* Returns 1 while lazy background warmup still has pending shaders/FBOs/assets. */
+int render_warmup_pending(void);
+
+/* Compile/upload at most one deferred resource (shader program, FBO set, or
+ * flag atlas) on the GL thread during idle. Returns 1 if more steps remain. */
+int render_warmup_step(void);
+
+/* Fast transparent clear on the default framebuffer, without deferred init. */
+void render_clear_frame(void);
+
+/* Returns 1 once the required lit 3D road/maneuver shader program is linked. */
+int render_lit_ready(void);
+
+/* A mandatory shader failure requires process exit so supervision can recover. */
+int render_failed(void);
 
 /* Begin frame -- clear screen. */
 void render_begin_frame(void);
@@ -69,6 +87,7 @@ void render_set_perspective(int enabled);
 
 /* Debug grid: colored checkerboard + red popup crop outline. */
 void render_set_debug_grid(int on);
+int render_is_debug_grid(void);
 void render_debug_grid(void);
 /* Draw only the exact current visible-area border (no checkerboard). */
 void render_debug_visible_area(void);
@@ -167,7 +186,12 @@ int render_masks_dirty(void);
  * Flag sprite API
  * ================================================================ */
 
-/* Load flag atlas texture. Call after render_init(). Returns 0 on success. */
+/* Register primary + fallback flag atlas paths for lazy loading (on first
+ * ICON_ARRIVED or background warmup). Performs no disk I/O until needed. */
+void render_set_flag_atlas_paths(const char *primary, const char *fallback,
+                                 int frame_w, int frame_h, int frame_count);
+
+/* Load flag atlas texture immediately. Returns 0 on success. */
 int render_load_flag_atlas(const char *path, int frame_w, int frame_h, int frame_count);
 
 /* Returns the number of frames in the loaded flag atlas (0 if none loaded). */

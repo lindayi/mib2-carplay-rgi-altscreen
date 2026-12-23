@@ -48,6 +48,14 @@ int main(void) {
     EGLContext context=eglCreateContext(display,config,EGL_NO_CONTEXT,context_attrs);
     assert(eglMakeCurrent(display,surface,surface,context));
     assert(!render_init(328,181));assert(!cr_route_labels_init());
+    render_clear_frame();
+    {
+        unsigned char pixels[328*181*4];
+        glReadPixels(0,0,328,181,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+        for (size_t i=0;i<sizeof(pixels);i++) assert(pixels[i]==0);
+        assert(!render_lit_ready());
+    }
+    while (render_warmup_pending()) render_warmup_step();
     { extern float g_3d_offset_adjust; g_3d_offset_adjust=-.16f; }
     scene=cr_scene_create();assert(scene);
     maneuver_scene_provider_t provider={0};

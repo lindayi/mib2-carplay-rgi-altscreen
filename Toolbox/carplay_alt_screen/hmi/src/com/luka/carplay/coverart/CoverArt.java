@@ -23,11 +23,12 @@ public class CoverArt implements CarplayBus.Listener {
     private volatile long lastCrc = 0;
     private volatile int artId = 0;
     private volatile String currentPath = COVERART_PATH;
+    private volatile int sessionGeneration;
 
     private Callback callback;
 
     public interface Callback {
-        void onNewCoverArt(String path, int artId);
+        void onNewCoverArt(String path, int artId, int sessionGeneration);
     }
 
     public static synchronized CoverArt getInstance() {
@@ -55,9 +56,7 @@ public class CoverArt implements CarplayBus.Listener {
         if (!running) return;
         running = false;
         CarplayBus.getInstance().off(CarplayBus.EVT_COVERART);
-        lastCrc = 0;
-        artId = 0;
-        currentPath = COVERART_PATH;
+        resetSession();
         Log.i(TAG, "Stopped");
     }
 
@@ -69,11 +68,13 @@ public class CoverArt implements CarplayBus.Listener {
         lastCrc = 0;
         artId = 0;
         currentPath = COVERART_PATH;
+        ++sessionGeneration;
     }
 
     public boolean hasCoverArt() { return lastCrc != 0; }
     public String getPath() { return currentPath; }
     public int getArtId() { return artId; }
+    public int getSessionGeneration() { return sessionGeneration; }
 
     public void onFrame(int type, int flags, byte[] payload, int len) {
         if (type != CarplayBus.EVT_COVERART) return;
@@ -84,6 +85,7 @@ public class CoverArt implements CarplayBus.Listener {
         Callback cb;
         int newArtId;
         String newPath;
+        int receiptSession;
         synchronized (this) {
             if (!running || crc == 0 || crc == lastCrc) return;
             if (path != null && path.length() > 0) currentPath = path;
@@ -93,6 +95,7 @@ public class CoverArt implements CarplayBus.Listener {
             cb = callback;
             newArtId = artId;
             newPath = currentPath;
+            receiptSession = sessionGeneration;
         }
 
         Log.i(TAG, "New cover art: crc=" + Long.toHexString(crc) + " artId=" + newArtId
@@ -100,7 +103,7 @@ public class CoverArt implements CarplayBus.Listener {
 
         if (cb != null) {
             try {
-                cb.onNewCoverArt(newPath, newArtId);
+                cb.onNewCoverArt(newPath, newArtId, receiptSession);
             } catch (Exception e) {
                 Log.e(TAG, "Callback error", e);
             }

@@ -79,8 +79,8 @@ static int send_mode, live=1;
 static char types[32][32], urls[32][512];
 static void (*held_callback)(int,void *,void *);
 static void *held_context;
-static int yes_token, no_token;
-static void *yes_value=&yes_token,*no_value=&no_token;
+static void *yes_value,*no_value,*cfl_yes,*cfl_no;
+static int boolean_symbols;
 static int send_command(void *r, void *p, void (*cb)(int,void *,void *), void *ctx) {
     struct object *o=p, *params=get(o,"params");
     unsigned i=__sync_fetch_and_add(&sends,0);
@@ -106,8 +106,10 @@ static int send_command(void *r, void *p, void (*cb)(int,void *,void *), void *c
     return 0;
 }
 void *p1404_stock_symbol_named(const char *name) {
-    if (!strcmp(name,"kCFBooleanTrue")) return &yes_value;
-    if (!strcmp(name,"kCFBooleanFalse")) return &no_value;
+    if (!strcmp(name,"kCFLBooleanTrue")) return boolean_symbols == 1 || boolean_symbols == 3 ? &cfl_yes : NULL;
+    if (!strcmp(name,"kCFLBooleanFalse")) return boolean_symbols == 1 ? &cfl_no : NULL;
+    if (!strcmp(name,"kCFBooleanTrue")) return boolean_symbols == 2 || boolean_symbols == 4 ? &yes_value : NULL;
+    if (!strcmp(name,"kCFBooleanFalse")) return boolean_symbols >= 2 ? &no_value : NULL;
     assert(!strcmp(name,"AirPlayReceiverSessionSendCommand"));return send_command;
 }
 int alt_airplay_retain_object(void *p) { assert(p); __sync_add_and_fetch(&retained,1);return 1; }
@@ -169,9 +171,15 @@ int main(void) {
     cf_dict_create_mutable=dictionary;cf_array_create_mutable=array;
     cf_str_new=string;cf_num_new=number;cf_dict_set=set;cf_array_append=append;cf_release=release;cf_array_count=count;
     cf_get_typeid=object_type;cf_number_typeid=number_type;cf_num_get=read_number;
+    yes_value=obj(5);no_value=obj(5);cfl_yes=obj(5);cfl_no=obj(5);
+    ((struct object *)yes_value)->number=((struct object *)cfl_yes)->number=1;
+    boolean_symbols=0;bind_cf_booleans();assert(!cf_bool_true && !cf_bool_false);
+    boolean_symbols=3;bind_cf_booleans();assert(!cf_bool_true && !cf_bool_false);
+    boolean_symbols=2;bind_cf_booleans();assert(cf_bool_true==yes_value && cf_bool_false==no_value);
+    boolean_symbols=1;bind_cf_booleans();assert(cf_bool_true==cfl_yes && cf_bool_false==cfl_no);
     {
         cf_obj seed=number(NULL,1);
-        note_cluster_night(no_value);assert(alt_cluster_night_mode()==0);
+        note_cluster_night(cfl_no);assert(alt_cluster_night_mode()==0);
         note_cluster_night(seed);release(seed);
         assert(alt_cluster_night_mode()==1);
     }
@@ -188,7 +196,7 @@ int main(void) {
         setenv("ALTSCREEN_PHONE_PROFILE",i ? "card":"map",1);
         hmi(epoch,"SMALL");
         info=alt_build_cluster_display();assert(info);
-        assert(get(info,"nightMode")->number==1);
+        assert(get(info,"nightMode")->kind==5 && get(info,"nightMode")->number==1);
         assert(get(info,"properties")->count==2);
         assert(!strcmp(get(info,"properties")->values[0]->text,"Instrument Cluster"));
         assert(!strcmp(get(info,"properties")->values[1]->text,"showsInstruments"));
@@ -206,11 +214,13 @@ int main(void) {
     }
     {
         cf_obj seed=number(NULL,0),invalid=string("not a theme",-1);
-        note_cluster_night(yes_value);assert(alt_cluster_night_mode()==1);
+        note_cluster_night(cfl_yes);assert(alt_cluster_night_mode()==1);
         note_cluster_night(seed);note_cluster_night(invalid);
         release(seed);release(invalid);
         struct object *info=alt_build_cluster_display();
-        assert(info && get(info,"nightMode")->number==0);release(info);
+        assert(info && get(info,"nightMode")->kind==5 && get(info,"nightMode")->number==0);release(info);
+        boolean_symbols=0;bind_cf_booleans();assert(!alt_build_cluster_display());
+        boolean_symbols=1;bind_cf_booleans();
     }
     hmi(epoch,"FULL");
     assert(alt_send_cluster_view_area(r,s,7,1,0)==0);

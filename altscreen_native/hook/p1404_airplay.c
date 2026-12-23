@@ -168,6 +168,21 @@ static const uint8_t *(*cf_data_ptr)(cf_obj);
  * ARM; the stock helper then stores through those garbage output pointers. */
 static int (*cfl_cstr_ptr)(cf_obj, const char **, size_t *);
 static void (*cf_release)(cf_obj);
+static cf_obj cf_bool_true, cf_bool_false;
+
+static void bind_cf_booleans(void) {
+    const void *const *yes = (const void *const *)p1404_stock_symbol_named("kCFLBooleanTrue");
+    const void *const *no = (const void *const *)p1404_stock_symbol_named("kCFLBooleanFalse");
+    cf_bool_true = cf_bool_false = NULL;
+    if (!yes || !no || !*yes || !*no) {
+        yes = (const void *const *)p1404_stock_symbol_named("kCFBooleanTrue");
+        no = (const void *const *)p1404_stock_symbol_named("kCFBooleanFalse");
+    }
+    if (yes && no && *yes && *no) {
+        cf_bool_true = (cf_obj)*yes;
+        cf_bool_false = (cf_obj)*no;
+    }
+}
 
 /* Raw P1404/CoreFoundation ABI. On ARM AAPCS, wrong arity changes register
  * placement; notably CFNumberCreateInt64(int64_t) consumes r0:r1. */
@@ -277,6 +292,7 @@ void p1404_airplay_load_flags(void) {
 }
 
 static void bind_cf(void) {
+    bind_cf_booleans();
     cf_get_typeid = (cf_typeid(*)(const void *))dlsym(RTLD_DEFAULT, "CFGetTypeID");
     cf_array_typeid = (cf_typeid(*)(void))dlsym(RTLD_DEFAULT, "CFArrayGetTypeID");
     cf_dict_typeid = (cf_typeid(*)(void))dlsym(RTLD_DEFAULT, "CFDictionaryGetTypeID");
@@ -440,14 +456,18 @@ static int set_i64(cf_obj dict, const char *key, int64_t v) {
     return ok;
 }
 
+static int set_bool(cf_obj dict, const char *key, int value) {
+    /* Display flags are CFBoolean; an integer silently becomes false in iOS. */
+    if (!cf_bool_true || !cf_bool_false) return 0;
+    return cf_dict_set_cstr_obj(dict, key, value ? cf_bool_true : cf_bool_false);
+}
+
 /* Stock property seeding plus UUID-scoped updates, as in Allemon 48eb0ebd. */
 static void note_cluster_night(const void *value) {
     int mode;
     int64_t number;
-    void **yes = (void **)p1404_stock_symbol_named("kCFBooleanTrue");
-    void **no = (void **)p1404_stock_symbol_named("kCFBooleanFalse");
-    if (value && yes && value == *yes) mode = 1;
-    else if (value && no && value == *no) mode = 0;
+    if (value && value == cf_bool_true) mode = 1;
+    else if (value && value == cf_bool_false) mode = 0;
     else if (value && alt_cf_int64(value, &number)) mode = number != 0;
     else return;
     publish_cluster_night(mode, altscreen_ui_session_generation(), NULL);
@@ -887,8 +907,8 @@ void *alt_build_cluster_display(void) {
                                            DISPLAY_FEATURE_HIGH_FIDELITY_TOUCH) ||
         !set_i64(dict, "primaryInputDevice", PRIMARY_INPUT_KNOBS)) goto fail;
 
-    if (alt_cluster_night_mode() >= 0 &&
-        !set_i64(dict, "nightMode", alt_cluster_night_mode())) goto fail;
+    int night = alt_cluster_night_mode();
+    if (night >= 0 && !set_bool(dict, "nightMode", night)) goto fail;
     vs = cf_str_new(d->uuid, -1);
     if (!vs || !cf_dict_set_cstr_obj(dict, "uuid", vs)) goto fail;
     cf_release_safe(vs); vs = NULL;
@@ -1134,7 +1154,7 @@ static int alt_send_cluster_event_impl(void *receiver, void *stream,
     if (!cf_dict_set_cstr_obj(command, "type", type) ||
         !cf_dict_set_cstr_obj(params, "uuid", uuid)) goto done;
     if (event_kind == ALT111_EVENT_NIGHT_MODE &&
-        ((card_mode != 0 && card_mode != 1) || !set_i64(params, "nightMode", card_mode))) goto done;
+        ((card_mode != 0 && card_mode != 1) || !set_bool(params, "nightMode", card_mode))) goto done;
     if (event_kind == ALT111_EVENT_SHOW_UI) {
         if (card_mode < 0) card_mode = alt_phone_card_mode();
         map_url = selected_url;

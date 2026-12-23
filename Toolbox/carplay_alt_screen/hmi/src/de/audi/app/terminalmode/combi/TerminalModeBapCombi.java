@@ -295,18 +295,19 @@ public class TerminalModeBapCombi implements ITerminalModeComponent {
 
         /* Bus callbacks run on CarplayBus's reader. Marshal the BAP mutation to TerminalMode's
          * stock dispatcher and re-check the source after the handoff. */
-        public void onNewCoverArt(final String path, final int artId) {
+        public void onNewCoverArt(final String path, final int artId, final int receiptSession) {
             final int generation;
             synchronized (this) { generation = metadataGeneration; }
             try {
                 this.this$0.context.getDispatcher().execute(new Runnable() {
-                    public void run() { applyCoverArt(path, artId, generation); }
+                    public void run() { applyCoverArt(path, artId, generation, receiptSession); }
                 });
             } catch (Throwable t) { /* component is shutting down */ }
         }
 
-        private synchronized void applyCoverArt(String path, int artId, int generation) {
-            if (generation != metadataGeneration || !this.this$0.audioFocusActive ||
+        private synchronized void applyCoverArt(String path, int artId, int generation, int receiptSession) {
+            if (receiptSession != com.luka.carplay.coverart.CoverArt.getInstance().getSessionGeneration()
+                || generation != metadataGeneration || !this.this$0.audioFocusActive ||
                 !com.luka.carplay.core.CarPlayApp.isActive() || !metadataFromCarPlay) return;
             if (currentTitle.length() > 0 || currentArtist.length() > 0 || currentAlbum.length() > 0) {
                 int effId = artId;

@@ -11,6 +11,23 @@ int main(void) {
     assert(frame_delay_ns(&start,&end,66666666L)==-3933333334LL);
     end=start;end.tv_nsec+=10000000;
     assert(frame_delay_ns(&start,&end,33333333L)==23333333LL);
+    start=(struct timespec){100,950000000};
+    end=(struct timespec){102,0};
+    assert(!timespec_elapsed_at_least(&end,&start,1,500000000L));
+    end.tv_nsec=449999999;
+    assert(!timespec_elapsed_at_least(&end,&start,1,500000000L));
+    end.tv_nsec=450000000;
+    assert(timespec_elapsed_at_least(&end,&start,1,500000000L));
+    start=(struct timespec){100,999000000};
+    end=(struct timespec){101,0};
+    assert(!timespec_elapsed_at_least(&end,&start,0,200000000L));
+    end.tv_nsec=199000000;
+    assert(timespec_elapsed_at_least(&end,&start,0,200000000L));
+    end=start;end.tv_nsec--;
+    assert(!timespec_elapsed_at_least(&end,&start,0,0));
+    start=(struct timespec){0,100000000};
+    end=(struct timespec){0,200000000};
+    assert(!timespec_elapsed_at_least(&end,&start,0,200000000L));
 
     char path[]="/tmp/renderer-runtime-XXXXXX";
     int file=mkstemp(path),saved=dup(STDERR_FILENO);
