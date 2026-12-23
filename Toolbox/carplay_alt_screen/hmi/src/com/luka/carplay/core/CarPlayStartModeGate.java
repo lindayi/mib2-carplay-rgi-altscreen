@@ -384,7 +384,7 @@ public final class CarPlayStartModeGate {
 
     private static final class DeferredBase {
         final int resourceId;
-        final ResourceSnap base;
+        ResourceSnap base;
         ResourceSnap release;
         final int releaseSource;
         boolean releaseQueued;
@@ -2230,6 +2230,8 @@ public final class CarPlayStartModeGate {
         }
 
         if (qs.deferredRelease != null && !allowDeferredReleaseAsWriter(qs)) return;
+        ModeBatch batch = parkPermanentBehindRelease(qs);
+        if (batch == null) return;
         boolean wasActive;
         synchronized (this.lock) {
             if (qs.seq <= this.latestResetSeq || qs.bindingEpoch != this.installedBindingEpoch) {
@@ -2238,20 +2240,51 @@ public final class CarPlayStartModeGate {
             wasActive = (this.state == STATE_ACTIVE && this.activeDeferredBases != null);
         }
         try {
-            this.sink.sendModeChange(qs.batch, qs.wasQueued);
+            this.sink.sendModeChange(batch, qs.wasQueued);
         } catch (Throwable t) {
             Log.w(TAG, "sendModeChange failed delayed=" + qs.wasQueued
                 + " reason=" + qs.batch.reason, t);
             synchronized (this.lock) {
                 if (qs.bindingEpoch == this.installedBindingEpoch
-                    && containsScreenUnborrow(qs.batch.resources)) {
+                    && containsScreenUnborrow(batch.resources)) {
                     this.markFailedReleaseSeqLocked(qs.seq);
                 }
             }
             return;
         }
         if (wasActive) {
-            this.applyActiveDeferredBasesAfterSend(qs);
+            this.applyActiveDeferredBasesAfterSend(qs, batch);
+        }
+    }
+
+    private ModeBatch parkPermanentBehindRelease(QueuedSend qs) {
+        synchronized (this.lock) {
+            if (qs.seq <= this.latestResetSeq || qs.bindingEpoch != this.installedBindingEpoch
+                || (qs.checkGeneration && qs.generation != this.generation)) return null;
+            ModeBatch batch = qs.batch;
+            if (this.state != STATE_ACTIVE || this.activeDeferredBases == null) return batch;
+            ArrayList kept = null;
+            for (int i = 0; i < batch.resources.length; i++) {
+                ResourceSnap r = batch.resources[i];
+                int idx = r == null ? -1 : findDeferredBaseIndexLocked(r.resourceId);
+                DeferredBase db = idx < 0 ? null : (DeferredBase)this.activeDeferredBases.get(idx);
+                if (db != null && db.release != null
+                    && (r.transferType == TRANSFER_TAKE || r.transferType == TRANSFER_UNTAKE)) {
+                    /* Permanent intent must not erase the independent temporary release. */
+                    db.base = r;
+                    db.hadLiveBlockAfterRelease = true;
+                    this.recheckDeferredBasesPending = true;
+                    if (kept == null) {
+                        kept = new ArrayList();
+                        for (int j = 0; j < i; j++) kept.add(batch.resources[j]);
+                    }
+                } else if (kept != null) {
+                    kept.add(r);
+                }
+            }
+            if (kept == null) return batch;
+            if (kept.isEmpty() && batch.appStates.length == 0) return null;
+            return new ModeBatch(toSnapArray(kept), batch.appStates, batch.reason);
         }
     }
 
@@ -2540,7 +2573,7 @@ public final class CarPlayStartModeGate {
                     slot.holdInitialUnattributed = false;
                     slot.cnReconciledPending = true;
                 }
-                if (slot.hasAnyHold() || isResourceLiveBlocked(r.resourceId, live, -1)
+                if (slot.deferredRelease != null || slot.hasAnyHold() || isResourceLiveBlocked(r.resourceId, live, -1)
                     || hasQueuedBorrowLocked(r.resourceId)) {
                     slot.deferredExposingBase = r;
                     if (!slot.hasAnyHold() && !hasQueuedBorrowLocked(r.resourceId)) {
@@ -2551,9 +2584,13 @@ public final class CarPlayStartModeGate {
                     Log.i(TAG, "defer exposing UNTAKE while held gen=" + fp.generation
                         + " resId=" + r.resourceId);
                 } else {
-                    slot.deferredExposingBase = null;
-                    clearLiveParkReasonLocked(slot);
-                    outRes.add(r);
+                    if (r.transferType == TRANSFER_TAKE && slot.deferredRelease != null) {
+                        slot.deferredExposingBase = r;
+                    } else {
+                        slot.deferredExposingBase = null;
+                        clearLiveParkReasonLocked(slot);
+                        outRes.add(r);
+                    }
                 }
             } else {
                 slot.deferredExposingBase = null;
@@ -2903,7 +2940,7 @@ public final class CarPlayStartModeGate {
         this.state = STATE_ACTIVE;
     }
 
-    private void applyActiveDeferredBasesAfterSend(QueuedSend qs) {
+    private void applyActiveDeferredBasesAfterSend(QueuedSend qs, ModeBatch sentBatch) {
         ArrayList candidates = null;
         long expectedGen;
         long expectedEpoch;
@@ -2920,8 +2957,8 @@ public final class CarPlayStartModeGate {
             expectedGen = this.activeDeferredGen;
             expectedEpoch = this.activeDeferredEpoch;
             devKey = this.activeDeferredDeviceKey;
-            for (int i = 0; i < qs.batch.resources.length; i++) {
-                ResourceSnap r = qs.batch.resources[i];
+            for (int i = 0; i < sentBatch.resources.length; i++) {
+                ResourceSnap r = sentBatch.resources[i];
                 if (r == null) continue;
                 int idx = findDeferredBaseIndexLocked(r.resourceId);
                 if (idx >= 0) {

@@ -11,6 +11,7 @@ class AppConnectorTerminalMode$CoverArtProvider implements IPictureProvider {
     private boolean showingPicture;
     private long shownEntry = -1;
     private ResourceLocator shownPicture;
+    private int currentSession;
 
     AppConnectorTerminalMode$CoverArtProvider(AppConnectorTerminalMode outer) {
         this.connector = outer;
@@ -25,7 +26,7 @@ class AppConnectorTerminalMode$CoverArtProvider implements IPictureProvider {
     }
 
     synchronized boolean respondIfCurrent(long entryID, int sourceType) {
-        if (currentEntry < 0 || currentEntry != entryID || !com.luka.carplay.core.CarPlayApp.isActive()
+        if (!hasCurrentSession() || currentEntry < 0 || currentEntry != entryID || !com.luka.carplay.core.CarPlayApp.isActive()
                 || !connector.isAudioApplicationInFocus()) return false;
         connector.getCombiModule().getPictureManager()
             .responseCoverArt(entryID, sourceType, currentPicture, false);
@@ -34,10 +35,13 @@ class AppConnectorTerminalMode$CoverArtProvider implements IPictureProvider {
     }
 
     synchronized void update(long entryID, int sourceType, ResourceLocator picture) {
+        int session = com.luka.carplay.coverart.CoverArt.getInstance().getSessionGeneration();
+        if (currentSession != session) reset();
         boolean same = showingPicture && shownEntry == entryID && samePicture(picture, shownPicture);
         currentEntry = entryID;
         currentPicture = picture;
-        if (!com.luka.carplay.core.CarPlayApp.isActive() || !connector.isAudioApplicationInFocus()) {
+        currentSession = session;
+        if (!hasCurrentSession() || !com.luka.carplay.core.CarPlayApp.isActive() || !connector.isAudioApplicationInFocus()) {
             showingPicture = false;
             return;
         }
@@ -50,7 +54,7 @@ class AppConnectorTerminalMode$CoverArtProvider implements IPictureProvider {
 
     synchronized void repushOnFocusGain(int sourceType) {
         showingPicture = false;
-        if (currentEntry < 0 || currentPicture == null || !com.luka.carplay.core.CarPlayApp.isActive()
+        if (!hasCurrentSession() || currentEntry < 0 || currentPicture == null || !com.luka.carplay.core.CarPlayApp.isActive()
                 || !connector.isAudioApplicationInFocus()) return;
         connector.getCombiModule().getPictureManager()
             .responseCoverArt(currentEntry, sourceType, currentPicture, true);
@@ -61,6 +65,12 @@ class AppConnectorTerminalMode$CoverArtProvider implements IPictureProvider {
         shownEntry = entryID;
         shownPicture = picture;
         showingPicture = picture != null;
+    }
+
+    private boolean hasCurrentSession() {
+        if (currentSession == com.luka.carplay.coverart.CoverArt.getInstance().getSessionGeneration()) return true;
+        reset();
+        return false;
     }
 
     private static boolean samePicture(ResourceLocator a, ResourceLocator b) {

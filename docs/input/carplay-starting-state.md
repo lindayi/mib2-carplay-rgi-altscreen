@@ -83,6 +83,8 @@ send when the restriction cleared. The correction retains that release beside
 any pending permanent return, on the same writer. It rechecks live state, holds,
 device, binding and generation at dispatch. A successful release precedes a
 pending UNTAKE; a renewed borrow or retired session invalidates the old release.
+A newer permanent request replaces only the permanent intent, not the parked
+temporary release, in both FLUSHING and ACTIVE.
 
 ## Verification and vehicle checks
 

@@ -125,6 +125,19 @@ public final class CoverArtMuxTest {
             } catch (IllegalStateException expected) {}
             phone.update(0,21,new ResourceLocator(55,"synthetic-five.png"));
             check(carplay == before+5 && picture.getId()==55, "failed new picture suppressed its retry");
+            before = carplay;
+            connector.focus = false;
+            active.setBoolean(null,false);
+            com.luka.carplay.coverart.CoverArt.getInstance().resetSession();
+            active.setBoolean(null,true);
+            connector.focus = true;
+            phone.repushOnFocusGain(21);
+            check(carplay==before, "focus replay resurrected a retired session without new artwork");
+            int stockBefore = stock;
+            mux.requestPicture(0,21);
+            check(stock==stockBefore+1 && carplay==before, "retired provider captured a picture request");
+            phone.update(0,21,new ResourceLocator(55,"synthetic-five.png"));
+            check(carplay==before+1 && picture.getId()==55, "new-session same-ID receipt was deduplicated");
         } finally { active.setBoolean(null, wasActive); }
         System.out.println("CoverArtMux: real listRef zero, focus/session gates, latest replay, explicit clear and stock fallback PASS");
     }

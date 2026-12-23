@@ -23,6 +23,7 @@ public class CoverArt implements CarplayBus.Listener {
     private volatile long lastCrc = 0;
     private volatile int artId = 0;
     private volatile String currentPath = COVERART_PATH;
+    private volatile int sessionGeneration;
 
     private Callback callback;
 
@@ -55,9 +56,7 @@ public class CoverArt implements CarplayBus.Listener {
         if (!running) return;
         running = false;
         CarplayBus.getInstance().off(CarplayBus.EVT_COVERART);
-        lastCrc = 0;
-        artId = 0;
-        currentPath = COVERART_PATH;
+        resetSession();
         Log.i(TAG, "Stopped");
     }
 
@@ -69,11 +68,13 @@ public class CoverArt implements CarplayBus.Listener {
         lastCrc = 0;
         artId = 0;
         currentPath = COVERART_PATH;
+        ++sessionGeneration;
     }
 
     public boolean hasCoverArt() { return lastCrc != 0; }
     public String getPath() { return currentPath; }
     public int getArtId() { return artId; }
+    public int getSessionGeneration() { return sessionGeneration; }
 
     public void onFrame(int type, int flags, byte[] payload, int len) {
         if (type != CarplayBus.EVT_COVERART) return;

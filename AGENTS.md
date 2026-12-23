@@ -362,6 +362,18 @@ Earlier JSON reports are historical, not necessarily the current build.
 
 ### M2 Pro cold-start ordering: 2026-12-09
 
+- December 22 vehicle follow-up: the owner tested the last prepared `c82d68fb`
+  package after INSTALL PASS and a full MMI reboot. The launch-order failure
+  persists; main CarPlay/audio work and M2 Pro replug recovers the cockpit.
+  The returned card's appended installer log matches JAR pins `469503 /
+  1666915156` and records verification PASS. No running-ID readback is available.
+  All 112 saved boot logs match the pre-test manifest; the new adaptive log has
+  only binary-identification lines. Keep the hash-verified private return
+  `vehicle-m2pro-return-20261222-223530`; old boot timestamps are not new evidence.
+  That package includes the encoder-rate guard and same-session frame handoff;
+  do not claim they fixed the vehicle issue. The newer STARTING gate was not
+  on that card and is not a confirmed diagnosis or fix. Sport support and
+  vehicle coding remain deferred.
 - December 22: the owner approved the full upstream STARTING-mode gate after
   the exact MU1316 shared-buffer and Java forwarding investigation. Preserve
   its state machine and existing DSI boundary. The local deferred-release fix
@@ -389,6 +401,12 @@ Earlier JSON reports are historical, not necessarily the current build.
   fractional warmup deadlines. Artwork deduplication tracks successful pushes;
   focus regain explicitly replays cached art even without off-focus updates.
   Each explicit phone dial sends its URL once, not again on screen handover.
+- A new permanent resource request must not erase or overtake a parked temporary
+  release. Replace only its pending permanent intent in FLUSHING and ACTIVE,
+  retaining release-before-return order on the existing writer. Artwork focus
+  replay and explicit picture requests must reject a cache from an earlier
+  CoverArt projection session, including INVALID-to-ACTIVE recovery without
+  an ACTIVATING station update.
 
 - Owner confirms installing the October 27 package (prepared source `285d530e`;
   installed ID not independently read back). M2 Pro works when connected after

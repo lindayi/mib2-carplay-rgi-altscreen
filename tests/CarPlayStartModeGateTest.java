@@ -4478,7 +4478,90 @@ public final class CarPlayStartModeGateTest {
         passed++;
     }
 
+    private static void testNewPermanentReturnAfterParkedRelease() throws Exception {
+        for (final boolean duringFlush : new boolean[]{true,false}) {
+            final Harness h = new Harness();
+            final StateHandlerImpl state = new StateHandlerImpl(h.ctx);
+            state.init();
+            h.overrideStateHandler = state;
+            h.initController();
+            TMState initial = state.getCurrentState();
+            initial.setOwnerForResource(Resource.SCREEN, ResourceOwner.MAINUNIT);
+            initial.setOwnerForResource(Resource.AUDIO_MEDIA, ResourceOwner.MAINUNIT);
+            state.updateState(initial);
+            CarplaySmartphoneProperties properties = createStockProperties(h);
+            final CarPlayDSIManager manager = new CarPlayDSIManager(h.ctx,h.lc,state,properties);
+            h.dsiManager = manager;
+            manager.updateState(initial);
+            Class<?> observerType = Class.forName(
+                "de.audi.app.terminalmode.smartphone.carplay.CarplaySmartphoneProperties$1");
+            java.lang.reflect.Constructor<?> ctor = observerType.getDeclaredConstructor(CarplaySmartphoneProperties.class);
+            ctor.setAccessible(true);
+            final Object observer = ctor.newInstance(properties);
+            final Method accept = observerType.getDeclaredMethod("accept", Object.class);
+            accept.setAccessible(true);
+            final AtomicReference<Throwable> selectionError = new AtomicReference<Throwable>();
+            final Runnable selectAudio = () -> {
+                try {
+                    TMState end = state.getCurrentState();
+                    end.allowAccessTo(Resource.AUDIO_MEDIA);
+                    state.updateState(end);
+                    TMState desired = state.getCurrentState();
+                    desired.setOwnerForResource(Resource.AUDIO_MEDIA, ResourceOwner.DEVICE);
+                    Class<?> producer = Class.forName(
+                        "de.audi.app.terminalmode.smartphone.carplay.CarPlayDSIManager$RequestModeChangeCarPlay");
+                    java.lang.reflect.Constructor<?> c = producer.getDeclaredConstructor(
+                        CarPlayDSIManager.class,IContext.class,TMState.class,IStateHandler.class);
+                    c.setAccessible(true);
+                    Object command = c.newInstance(manager,h.ctx,desired,state);
+                    Method request = producer.getDeclaredMethod("requestModeChangeCP",TMState.class,String.class);
+                    request.setAccessible(true);
+                    request.invoke(command,desired,"user action");
+                } catch (Exception e) { selectionError.set(e); }
+            };
+            TMDevice device = makeDevice("AA:97",SmartphoneManager.SmartphoneType.CARPLAY,true,
+                TMDevice.ConnectionState.ACTIVATING);
+            h.activeDevice = device;
+            h.ctrl.startService(new IDSIAppState[0],new IDSIResource[]{stockCarPlayRes(3,1,0)});
+            accept.invoke(observer,Boolean.TRUE);
+            TMState call = state.getCurrentState();
+            call.restrictAccessTo(Resource.AUDIO_MEDIA);
+            state.updateState(call);
+            AtomicInteger callbacks = new AtomicInteger();
+            h.onRequestModeChange = () -> {
+                int index = callbacks.incrementAndGet();
+                if (index==1) {
+                    try { accept.invoke(observer,Boolean.FALSE); }
+                    catch (Exception e) { throw new RuntimeException(e); }
+                } else if (index==2 && duringFlush) {
+                    h.onRequestModeChange = null;
+                    selectAudio.run();
+                }
+            };
+            state.setServiceStatus(true);
+            setConn(device,TMDevice.ConnectionState.ACTIVE);
+            h.dioState = Harness.DIO_READY;
+            h.fireDeviceActivated(device);
+            h.drainTm();
+            if (!duringFlush) {
+                h.onRequestModeChange = () -> {
+                    h.onRequestModeChange = null;
+                    selectAudio.run();
+                };
+                h.ctrl.requestModeChange(new IDSIAppState[0],new IDSIResource[0],"app-only tick");
+                h.drainTm();
+            }
+            if (selectionError.get()!=null) throw new AssertionError("stock selection failed",selectionError.get());
+            check(audioTransfers(h.sentModes).equals(Arrays.asList(3,4,2)),
+                "new permanent request overtook the parked release (flushing="+duringFlush+"): "
+                    +audioTransfers(h.sentModes));
+            h.deinitController();
+        }
+        passed++;
+    }
+
     public static void main(String[] args) throws Exception {
+        testNewPermanentReturnAfterParkedRelease();
         testFlushingPoiReleaseAndSingleDial();
         testDump002AndT4Lifecycle();
         testAppOnlyAndCallerMutation();
