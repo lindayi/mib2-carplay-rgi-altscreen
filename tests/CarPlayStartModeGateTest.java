@@ -4480,6 +4480,7 @@ public final class CarPlayStartModeGateTest {
 
     private static void testNewPermanentReturnAfterParkedRelease() throws Exception {
         for (final boolean duringFlush : new boolean[]{true,false}) {
+          for (final boolean toDevice : new boolean[]{true,false}) {
             final Harness h = new Harness();
             final StateHandlerImpl state = new StateHandlerImpl(h.ctx);
             state.init();
@@ -4487,7 +4488,7 @@ public final class CarPlayStartModeGateTest {
             h.initController();
             TMState initial = state.getCurrentState();
             initial.setOwnerForResource(Resource.SCREEN, ResourceOwner.MAINUNIT);
-            initial.setOwnerForResource(Resource.AUDIO_MEDIA, ResourceOwner.MAINUNIT);
+            initial.setOwnerForResource(Resource.AUDIO_MEDIA, toDevice ? ResourceOwner.MAINUNIT : ResourceOwner.DEVICE);
             state.updateState(initial);
             CarplaySmartphoneProperties properties = createStockProperties(h);
             final CarPlayDSIManager manager = new CarPlayDSIManager(h.ctx,h.lc,state,properties);
@@ -4507,7 +4508,7 @@ public final class CarPlayStartModeGateTest {
                     end.allowAccessTo(Resource.AUDIO_MEDIA);
                     state.updateState(end);
                     TMState desired = state.getCurrentState();
-                    desired.setOwnerForResource(Resource.AUDIO_MEDIA, ResourceOwner.DEVICE);
+                    desired.setOwnerForResource(Resource.AUDIO_MEDIA, toDevice ? ResourceOwner.DEVICE : ResourceOwner.MAINUNIT);
                     Class<?> producer = Class.forName(
                         "de.audi.app.terminalmode.smartphone.carplay.CarPlayDSIManager$RequestModeChangeCarPlay");
                     java.lang.reflect.Constructor<?> c = producer.getDeclaredConstructor(
@@ -4522,7 +4523,7 @@ public final class CarPlayStartModeGateTest {
             TMDevice device = makeDevice("AA:97",SmartphoneManager.SmartphoneType.CARPLAY,true,
                 TMDevice.ConnectionState.ACTIVATING);
             h.activeDevice = device;
-            h.ctrl.startService(new IDSIAppState[0],new IDSIResource[]{stockCarPlayRes(3,1,0)});
+            h.ctrl.startService(new IDSIAppState[0],new IDSIResource[]{stockCarPlayRes(3,toDevice ? 1 : 2,0)});
             accept.invoke(observer,Boolean.TRUE);
             TMState call = state.getCurrentState();
             call.restrictAccessTo(Resource.AUDIO_MEDIA);
@@ -4552,10 +4553,11 @@ public final class CarPlayStartModeGateTest {
                 h.drainTm();
             }
             if (selectionError.get()!=null) throw new AssertionError("stock selection failed",selectionError.get());
-            check(audioTransfers(h.sentModes).equals(Arrays.asList(3,4,2)),
-                "new permanent request overtook the parked release (flushing="+duringFlush+"): "
+            check(audioTransfers(h.sentModes).equals(Arrays.asList(3,4,toDevice ? 2 : 1)),
+                "new permanent request overtook the parked release (flushing="+duringFlush+", toDevice="+toDevice+"): "
                     +audioTransfers(h.sentModes));
             h.deinitController();
+          }
         }
         passed++;
     }

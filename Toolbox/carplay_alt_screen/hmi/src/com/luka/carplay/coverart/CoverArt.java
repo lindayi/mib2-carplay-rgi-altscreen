@@ -28,7 +28,7 @@ public class CoverArt implements CarplayBus.Listener {
     private Callback callback;
 
     public interface Callback {
-        void onNewCoverArt(String path, int artId);
+        void onNewCoverArt(String path, int artId, int sessionGeneration);
     }
 
     public static synchronized CoverArt getInstance() {
@@ -85,6 +85,7 @@ public class CoverArt implements CarplayBus.Listener {
         Callback cb;
         int newArtId;
         String newPath;
+        int receiptSession;
         synchronized (this) {
             if (!running || crc == 0 || crc == lastCrc) return;
             if (path != null && path.length() > 0) currentPath = path;
@@ -94,6 +95,7 @@ public class CoverArt implements CarplayBus.Listener {
             cb = callback;
             newArtId = artId;
             newPath = currentPath;
+            receiptSession = sessionGeneration;
         }
 
         Log.i(TAG, "New cover art: crc=" + Long.toHexString(crc) + " artId=" + newArtId
@@ -101,7 +103,7 @@ public class CoverArt implements CarplayBus.Listener {
 
         if (cb != null) {
             try {
-                cb.onNewCoverArt(newPath, newArtId);
+                cb.onNewCoverArt(newPath, newArtId, receiptSession);
             } catch (Exception e) {
                 Log.e(TAG, "Callback error", e);
             }

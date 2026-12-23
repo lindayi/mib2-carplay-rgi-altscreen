@@ -407,6 +407,9 @@ Earlier JSON reports are historical, not necessarily the current build.
   replay and explicit picture requests must reject a cache from an earlier
   CoverArt projection session, including INVALID-to-ACTIVE recovery without
   an ACTIVATING station update.
+  Capture the artwork receipt's session before leaving the bus producer and
+  carry it through the TerminalMode queue; a generation sampled only at delivery
+  can label an old delayed receipt as belonging to the new session.
 
 - Owner confirms installing the October 27 package (prepared source `285d530e`;
   installed ID not independently read back). M2 Pro works when connected after

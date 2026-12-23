@@ -628,7 +628,7 @@ public final class CarPlayStartModeGate {
     /* Per-FLUSHING state (retained until FLUSHING -> ACTIVE) */
     private FlushPlan pendingFlush;
 
-    /* Outstanding permanent UNTAKE operations withheld because a hold lasted into ACTIVE */
+    /* Resource returns still withheld when startup reaches ACTIVE. */
     private ArrayList activeDeferredBases;
     private long activeDeferredGen;
     private long activeDeferredEpoch;
@@ -2477,6 +2477,7 @@ public final class CarPlayStartModeGate {
             ResourceSnap r = batch.resources[i];
             if (r == null) continue;
             ResourceSlot slot = getOrCreateResSlot(fp.slots, r.resourceId);
+            if (parkPermanentIfReleasePending(slot, r)) continue;
             if (r.transferType == TRANSFER_BORROW) {
                 slot.deferredRelease = null;
                 int holdIdx = (source >= 0 && source < HOLD_COUNT) ? source : SRC_OTHER;
@@ -2573,7 +2574,7 @@ public final class CarPlayStartModeGate {
                     slot.holdInitialUnattributed = false;
                     slot.cnReconciledPending = true;
                 }
-                if (slot.deferredRelease != null || slot.hasAnyHold() || isResourceLiveBlocked(r.resourceId, live, -1)
+                if (slot.hasAnyHold() || isResourceLiveBlocked(r.resourceId, live, -1)
                     || hasQueuedBorrowLocked(r.resourceId)) {
                     slot.deferredExposingBase = r;
                     if (!slot.hasAnyHold() && !hasQueuedBorrowLocked(r.resourceId)) {
@@ -2584,13 +2585,9 @@ public final class CarPlayStartModeGate {
                     Log.i(TAG, "defer exposing UNTAKE while held gen=" + fp.generation
                         + " resId=" + r.resourceId);
                 } else {
-                    if (r.transferType == TRANSFER_TAKE && slot.deferredRelease != null) {
-                        slot.deferredExposingBase = r;
-                    } else {
-                        slot.deferredExposingBase = null;
-                        clearLiveParkReasonLocked(slot);
-                        outRes.add(r);
-                    }
+                    slot.deferredExposingBase = null;
+                    clearLiveParkReasonLocked(slot);
+                    outRes.add(r);
                 }
             } else {
                 slot.deferredExposingBase = null;
@@ -3341,6 +3338,13 @@ public final class CarPlayStartModeGate {
         recordLiveParkReasonLocked(slot, live);
     }
 
+    private static boolean parkPermanentIfReleasePending(ResourceSlot slot, ResourceSnap intent) {
+        if (slot == null || slot.deferredRelease == null || intent == null
+            || (intent.transferType != TRANSFER_TAKE && intent.transferType != TRANSFER_UNTAKE)) return false;
+        slot.deferredExposingBase = intent;
+        return true;
+    }
+
     private void returnDeferredResourceLocked(DeferredBase db, ArrayList bases) {
         if (db.release != null) {
             db.hadLiveBlockAfterRelease = true;
@@ -3461,8 +3465,10 @@ public final class CarPlayStartModeGate {
         ArrayList kept = null;
         for (int i = 0; i < batch.resources.length; i++) {
             ResourceSnap r = batch.resources[i];
-            boolean drop = false;
-            if (r != null && r.transferType == TRANSFER_UNTAKE) {
+            ResourceSlot pendingSlot = r == null ? null
+                : findResSlot(fp != null ? fp.slots : null, r.resourceId);
+            boolean drop = parkPermanentIfReleasePending(pendingSlot, r);
+            if (!drop && r != null && r.transferType == TRANSFER_UNTAKE) {
                 ResourceSlot untakeSlot = findResSlot(fp != null ? fp.slots : null, r.resourceId);
                 int untakeRelSrc = releaseSource;
                 if (untakeRelSrc < 0 && fromFlushPlan && untakeSlot != null && untakeSlot.lastReleaseSource >= 0) {

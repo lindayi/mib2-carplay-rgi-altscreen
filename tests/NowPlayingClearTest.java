@@ -97,8 +97,8 @@ public final class NowPlayingClearTest {
         check(sent.size()==calls,"native metadata was erased");
         int retired=field(event,"metadataGeneration").getInt(event);
         invoke(event,"resetCoverMerge");
-        Method art=event.getClass().getDeclaredMethod("applyCoverArt",String.class,Integer.TYPE,Integer.TYPE);
-        art.setAccessible(true);art.invoke(event,"unused.png",17,retired);
+        Method art=event.getClass().getDeclaredMethod("applyCoverArt",String.class,Integer.TYPE,Integer.TYPE,Integer.TYPE);
+        art.setAccessible(true);art.invoke(event,"unused.png",17,retired,CoverArt.getInstance().getSessionGeneration());
         check(sent.size()==calls,"retired artwork republished");
         CoverArt covers=CoverArt.getInstance();
         field(covers,"running").setBoolean(covers,true);field(covers,"callback").set(covers,event);
@@ -120,6 +120,20 @@ public final class NowPlayingClearTest {
         field(owner,"audioFocusActive").setBoolean(owner,true);
         metadata.invoke(event,new TrackDataChangedEvent("Early Artwork",120000,"Album","Artist","",""));
         check(CoverArt.COVERART_PATH.equals(station[0].getPictureURL()),"early artwork was not replayed with metadata");
+        Object[] delayed=new Object[3];
+        field(covers,"callback").set(covers,(CoverArt.Callback)(path,id,session)->{
+            delayed[0]=path;delayed[1]=Integer.valueOf(id);delayed[2]=Integer.valueOf(session);
+        });
+        byte[] late=("crc:n:124\npath:s:"+CoverArt.COVERART_PATH+"\n").getBytes("UTF-8");
+        covers.onFrame(CarplayBus.EVT_COVERART,0,late,late.length);
+        check(delayed[0]!=null,"receipt was not captured at the real producer boundary");
+        covers.resetSession();invoke(event,"resetCoverMerge");
+        metadata.invoke(event,new TrackDataChangedEvent("New Session",120000,"Album","Artist","",""));
+        int beforeLate=sent.size();
+        Method callback=event.getClass().getDeclaredMethod("onNewCoverArt",String.class,Integer.TYPE,Integer.TYPE);
+        callback.setAccessible(true);callback.invoke(event,delayed);
+        check(sent.size()==beforeLate && !covers.hasCoverArt() &&
+            station[0].getPictureURL()==null,"delayed old receipt crossed the projection session boundary");
         field(covers,"running").setBoolean(covers,false);active.setBoolean(null,false);
         System.out.println("Now playing: owned departure clear, duplicate/native-source protection and retired-art rejection PASS");
     }
