@@ -152,6 +152,8 @@ static void fullchain_ui_note(void *session, uint32_t epoch,
     if (session)
         memcpy(&event_client, (const unsigned char *)session + 0x2c0,
                sizeof(event_client));
+    /* Java can send its one-shot intent as soon as the epoch is published. */
+    bootstrap_note(session, main_ready);
     alt_ui_session_note(session, epoch, main_ready, started, event_client != NULL);
 }
 
@@ -170,7 +172,6 @@ static int fullchain_session_start(void *session, const void *params,
         alt_runtime_negotiation_ready("session-start") &&
         alt_flag_create111 && alt_private111_backend_ready()) {
         fullchain_ui_note(session, ui_epoch, 0, 1);
-        bootstrap_note(session,0);
     }
     return rc;
 }
@@ -270,8 +271,10 @@ void AirPlayReceiverSessionTearDown(void *session, const void *params,
                                   int reason, unsigned char *out_done) {
     struct alt_session_lease lease;
     int ui_full;
-    if (fullchain_teardown_scope(params, &ui_full) & TEARDOWN_MAIN)
-        alt_ui_session_closing(session);
+    if (fullchain_teardown_scope(params, &ui_full) & TEARDOWN_MAIN) {
+        if (ui_full) alt_ui_session_closing(session);
+        else alt_ui_main_closing(session);
+    }
     int admission = fullchain_lifecycle_enter(session, ALT_SESSION_TEARDOWN, &lease);
     if (admission != ALT_SESSION_ENTERED) {
         int deferred = admission == ALT_SESSION_REFUSED &&
@@ -882,7 +885,6 @@ static int fullchain_session_setup(void *session, const void *params, void **out
         /* The stock Main110 setup has succeeded; it is now meaningful to ask
          * the phone for the cluster. Waiting for private111 here is circular. */
         fullchain_ui_note(session, ui_epoch, 1, 0);
-        if (!alt_desc) bootstrap_note(session,1);
     }
     return fullchain_private_setup_result(r,
                 prep_rc == ALT111_PREP_STOCK_ONLY,

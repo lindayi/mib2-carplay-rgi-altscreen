@@ -216,6 +216,9 @@ Do not turn this into a raw conversation log or store credentials/private captur
   Full receiver teardown still forgets START. Reject old epochs and do not let
   an older receiver replace a newer owner. The production-wrapper fixture covers
   both START/SETUP orders, stream scope, reentrancy and failed teardown.
+  Keep receiver-wide and Main110 close reasons separate: a later partial stop
+  cannot reopen an unfinished full close. Prepare the existing UI queue before
+  publishing a ready epoch; Java's successful bus enqueue is not native acceptance.
 - A single owner is not proof of feature parity. AirPlay `updateViewArea` selects
   an advertised FULL/SMALL safe area; `showUI` selects phone content, and Java
   `DisplayManager.setPosition` moves the output plane. They are not substitutes.

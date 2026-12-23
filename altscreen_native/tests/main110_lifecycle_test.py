@@ -198,6 +198,9 @@ int main(int argc,char **argv) {
     AirPlayReceiverSessionTearDown(receiver,NULL,0,&done);
     assert(!done && !altscreen_ui_session_generation());
     assert(alt_ui_session_begin(receiver)==next);
+    streams.count=1;streams.items[0]=&main;
+    AirPlayReceiverSessionTearDown(receiver,&request,0,&done);
+    assert(!done && !altscreen_ui_session_generation() && alt_ui_session_begin(receiver)==next);
     assert(!AirPlayReceiverSessionSetup(receiver,NULL,&response));
     assert(!AirPlayReceiverSessionStart(receiver,NULL));
     assert(!altscreen_ui_session_generation());

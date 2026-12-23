@@ -38,7 +38,11 @@ on every replacement, so it missed the actual sequence.
 
 The source correction retains only the receiver's proven START state after an
 admitted, completed per-stream stop with `done=0`. It retires the old UI epoch and requires a
-fresh successful Main110 SETUP and current event channel. Full-session teardown,
+fresh successful Main110 SETUP and current event channel. Receiver-wide and
+per-stream close reasons remain separate, so a later Main110 stop cannot reopen
+an unfinished full close. The existing UI queue is prepared before publishing
+readiness, including a combined Main110/Type111 setup; a one-shot Java request
+must not arrive before its native receiver queue exists. Full-session teardown,
 failed cleanup, refused admission and old-generation callbacks retain their
 fences. It does not reset USB, reconnect the phone, force a context or timer-send
 layout requests. Both START/SETUP orders are covered in the host fixture.

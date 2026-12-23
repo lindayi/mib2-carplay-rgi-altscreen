@@ -20,6 +20,7 @@ uint32_t alt_ui_session_begin(void *receiver);
 void alt_ui_session_note(void *receiver, uint32_t epoch,
                          int main_ready, int started, int channel_ready);
 void alt_ui_session_closing(void *receiver);
+void alt_ui_main_closing(void *receiver);
 void alt_ui_main_stopped(void *receiver);
 void alt_ui_session_forget(void *receiver);
 #endif

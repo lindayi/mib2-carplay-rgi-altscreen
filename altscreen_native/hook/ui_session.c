@@ -7,6 +7,8 @@
 #include <unistd.h>
 
 #define UI_SESSION_SLOTS 8
+#define UI_CLOSING_MAIN 1u
+#define UI_CLOSING_RECEIVER 2u
 static struct {
     void *receiver;
     uint32_t epoch;
@@ -142,7 +144,7 @@ void alt_ui_session_note(void *receiver, uint32_t epoch,
     unlock();
 }
 
-void alt_ui_session_closing(void *receiver) {
+static void close_session(void *receiver, unsigned reason) {
     int i;
     if (!receiver) return;
     lock();
@@ -158,7 +160,7 @@ void alt_ui_session_closing(void *receiver) {
         } else i = -1;
     }
     if (i >= 0) {
-        sessions[i].closing = 1;
+        sessions[i].closing |= reason;
         if (sessions[i].epoch ==
             __atomic_load_n(&published_epoch, __ATOMIC_RELAXED))
             __atomic_store_n(&published_epoch, 0u, __ATOMIC_RELEASE);
@@ -166,12 +168,25 @@ void alt_ui_session_closing(void *receiver) {
     unlock();
 }
 
+void alt_ui_session_closing(void *receiver) {
+    close_session(receiver, UI_CLOSING_RECEIVER);
+}
+
+void alt_ui_main_closing(void *receiver) {
+    close_session(receiver, UI_CLOSING_MAIN);
+}
+
 void alt_ui_main_stopped(void *receiver) {
     int i;
     if (!receiver) return;
     lock();
     i = find(receiver);
-    if (i >= 0 && sessions[i].closing) {
+    if (i >= 0 && (sessions[i].closing & UI_CLOSING_MAIN)) {
+        sessions[i].closing &= ~UI_CLOSING_MAIN;
+        if (sessions[i].closing) {
+            unlock();
+            return;
+        }
         uint32_t old_epoch = sessions[i].epoch;
         int newest = old_epoch == newest_epoch;
         if (old_epoch == __atomic_load_n(&published_epoch, __ATOMIC_RELAXED))
