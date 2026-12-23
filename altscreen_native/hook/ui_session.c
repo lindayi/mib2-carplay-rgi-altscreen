@@ -166,6 +166,32 @@ void alt_ui_session_closing(void *receiver) {
     unlock();
 }
 
+void alt_ui_main_stopped(void *receiver) {
+    int i;
+    if (!receiver) return;
+    lock();
+    i = find(receiver);
+    if (i >= 0 && sessions[i].closing) {
+        uint32_t old_epoch = sessions[i].epoch;
+        int newest = old_epoch == newest_epoch;
+        if (old_epoch == __atomic_load_n(&published_epoch, __ATOMIC_RELAXED))
+            __atomic_store_n(&published_epoch, 0u, __ATOMIC_RELEASE);
+        /* Main110 can be replaced without another receiver START. Retain only
+         * that receiver-level fact; a new SETUP must earn stream readiness. */
+        if (sessions[i].started && next_epoch != UINT32_MAX) {
+            sessions[i].epoch = ++next_epoch;
+            sessions[i].main_ready = 0;
+            sessions[i].channel_ready = 0;
+            sessions[i].closing = 0;
+            if (newest) newest_epoch = sessions[i].epoch;
+        } else {
+            memset(&sessions[i], 0, sizeof(sessions[i]));
+            if (newest) newest_epoch = 0;
+        }
+    }
+    unlock();
+}
+
 void alt_ui_session_forget(void *receiver) {
     int i;
     if (!receiver) return;

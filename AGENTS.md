@@ -210,9 +210,12 @@ Do not turn this into a raw conversation log or store credentials/private captur
   `490dce9` integration wrongly required full receiver completion and left the
   slot permanently closing. Retain closing fences on unfinished full teardown,
   refused admission or cleanup failure; never reopen a slot merely in `begin`.
-  A fresh SETUP/START must earn readiness again, and old epoch callbacks stay
-  rejected. The production-wrapper host fixture reproduces the old failure
-  and covers restart, stream scope, reentrancy and failed teardown; not a car trial.
+  The December return shows Main110 replacement without a second receiver START.
+  Preserve that receiver-level START fact only after a completed per-stream stop;
+  retire stream/channel readiness and require fresh successful Main110 SETUP.
+  Full receiver teardown still forgets START. Reject old epochs and do not let
+  an older receiver replace a newer owner. The production-wrapper fixture covers
+  both START/SETUP orders, stream scope, reentrancy and failed teardown.
 - A single owner is not proof of feature parity. AirPlay `updateViewArea` selects
   an advertised FULL/SMALL safe area; `showUI` selects phone content, and Java
   `DisplayManager.setPosition` moves the output plane. They are not substitutes.
@@ -332,6 +335,14 @@ the destination drive initially inherited broader access. Robocopy's security-co
 attempt logged `ERROR 5` yet returned zero; inspect its log and verify contents,
 not just its exit code. Do not loosen access on the shared workspace root.
 
+Three superseded full SD snapshots (`sd-before-mcd-exporter-20261026-010959`,
+`sd-before-285d530e-20261027-090109`, `sd-before-c82d68fb-20261222-094628`) now
+live in the private, self-contained `sd-history-20261222` deduplicated archive.
+Every snapshot was restored and rehashed before its duplicate folder was removed.
+Historical records still name those directories; use the archive restore helper.
+Keep the original stock fixture, current rollback and unique vehicle captures
+outside disposable build cleanup. Cleanup never deletes files from the SD.
+
 - `origin`: `https://github.com/lindayi/mib2-carplay-rgi-altscreen.git`
 - `upstream`: `https://github.com/Allemon/mib2-carplay-rgi-altscreen.git`
 - `rgi-upstream`: `https://github.com/luka-dev/mib2q-carplay-rgi.git`
@@ -362,6 +373,15 @@ Earlier JSON reports are historical, not necessarily the current build.
 
 ### M2 Pro cold-start ordering: 2026-12-09
 
+- The later December 22 full export verifies running `f2e2996e` and matching
+  JAR pins `529141 / 1348321851`; the fault persists. Private hash-verified return:
+  `vehicle-m2pro-return-20261222-235210`. Receiver START succeeds at 32.365 s,
+  then Main110-only teardown/re-SETUP occurs at 38.309/38.558 s without another
+  receiver START. The cluster decodes/presents before its counters plateau;
+  OEM map readiness arrives at 52.373 s, but the HMI lease/layout request is absent.
+  A production-wrapper host replay reproduces lost receiver START evidence after
+  that per-stream reset. The narrow source correction preserves receiver-level
+  START while retiring stream readiness; vehicle repair remains unconfirmed.
 - December 22 vehicle follow-up: the owner tested the last prepared `c82d68fb`
   package after INSTALL PASS and a full MMI reboot. The launch-order failure
   persists; main CarPlay/audio work and M2 Pro replug recovers the cockpit.

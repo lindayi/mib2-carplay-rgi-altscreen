@@ -16,6 +16,17 @@ int main(void) {
     alt_ui_session_note(a, first, 1, 0, 1);
     assert(altscreen_ui_session_generation() == first);
     alt_ui_session_closing(a);
+    alt_ui_main_stopped(a);
+    reused=alt_ui_session_epoch(a);
+    assert(reused>first && !altscreen_ui_session_generation());
+    alt_ui_session_note(a,first,1,1,1);
+    assert(!altscreen_ui_session_generation());
+    alt_ui_session_note(a,reused,1,0,0);
+    assert(!altscreen_ui_session_generation());
+    alt_ui_session_note(a,reused,1,0,1);
+    assert(altscreen_ui_session_generation()==reused);
+    first=reused;
+    alt_ui_session_closing(a);
     assert(!altscreen_ui_session_generation());
     alt_ui_session_note(a, first, 1, 1, 1);
     assert(!altscreen_ui_session_generation()); /* in-flight START cannot revive stop */
@@ -23,6 +34,10 @@ int main(void) {
     assert(second > first);
     alt_ui_session_note(b, second, 1, 1, 1);
     assert(altscreen_ui_session_generation() == second);
+    alt_ui_main_stopped(a);
+    reused=alt_ui_session_epoch(a);
+    alt_ui_session_note(a,reused,1,0,1);
+    assert(altscreen_ui_session_generation()==second);
     alt_ui_session_closing((void *)3);
     assert(altscreen_ui_session_generation() == second);
     alt_ui_session_forget((void *)3);
